@@ -20,8 +20,9 @@ import (
 // registers each in every process that produces or tests it; a receiver
 // that registers no sentinel for a code keeps the code when it forwards the
 // error. When an error's chain holds several identities, the sender sends
-// the outermost, in the order Go's errors.Is walks the chain; among several
-// at one link, the lowest code.
+// each once, in the order Go's errors.Is walks the chain and, among several at
+// one link, in ascending code order: the first as CallData.error_code and the
+// rest as CallData.error_causes.
 type ErrorCode int32
 
 const (
@@ -199,9 +200,14 @@ type CallData struct {
 	// Error contains any error that caused the RPC to fail.
 	// If set, implies complete=true.
 	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
-	// ErrorCode carries the error's identity, kept through RPC forwarding.
-	// A nonzero code implies complete=true; Error retains the diagnostic text.
+	// ErrorCode carries the error's identity, kept through RPC forwarding: the
+	// outermost one where its chain holds several. A nonzero code implies
+	// complete=true; Error retains the diagnostic text.
 	ErrorCode ErrorCode `protobuf:"varint,5,opt,name=error_code,json=errorCode,proto3" json:"errorCode,omitempty"`
+	// ErrorCauses are the further identities in the error's chain, in the order
+	// Go's errors.Is walks it, each once. They are set only with ErrorCode, so a
+	// receiver can match every identity the sender's chain held.
+	ErrorCauses []ErrorCode `protobuf:"varint,6,rep,packed,name=error_causes,json=errorCauses,proto3" json:"errorCauses,omitempty"`
 }
 
 func (x *CallData) Reset() {
@@ -243,6 +249,13 @@ func (x *CallData) GetErrorCode() ErrorCode {
 		return x.ErrorCode
 	}
 	return ErrorCode_ERROR_CODE_UNKNOWN
+}
+
+func (x *CallData) GetErrorCauses() []ErrorCode {
+	if x != nil {
+		return x.ErrorCauses
+	}
+	return nil
 }
 
 func (m *Packet) CloneVT() *Packet {
@@ -331,6 +344,7 @@ func (m *CallData) CloneVT() *CallData {
 	r.Error = m.Error
 	r.ErrorCode = m.ErrorCode
 	r.Data = protobuf_go_lite.CloneBytes(m.Data)
+	r.ErrorCauses = protobuf_go_lite.CloneSlice(m.ErrorCauses)
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
 	}
@@ -467,6 +481,9 @@ func (this *CallData) EqualVT(that *CallData) bool {
 		return false
 	}
 	if this.ErrorCode != that.ErrorCode {
+		return false
+	}
+	if !protobuf_go_lite.EqualSlice(this.ErrorCauses, that.ErrorCauses) {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -692,6 +709,17 @@ func (x *CallData) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("errorCode")
 		x.ErrorCode.MarshalProtoJSON(s)
 	}
+	if len(x.ErrorCauses) > 0 || s.HasField("errorCauses") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("errorCauses")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.ErrorCauses {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s)
+		}
+		s.WriteArrayEnd()
+	}
 	s.WriteObjectEnd()
 }
 
@@ -724,6 +752,17 @@ func (x *CallData) UnmarshalProtoJSON(s *json.UnmarshalState) {
 		case "error_code", "errorCode":
 			s.AddField("error_code")
 			x.ErrorCode.UnmarshalProtoJSON(s)
+		case "error_causes", "errorCauses":
+			s.AddField("error_causes")
+			if s.ReadNil() {
+				x.ErrorCauses = nil
+				return
+			}
+			s.ReadArray(func() {
+				var v ErrorCode
+				v.UnmarshalProtoJSON(s)
+				x.ErrorCauses = append(x.ErrorCauses, v)
+			})
 		}
 	})
 }
@@ -916,6 +955,11 @@ func (m *CallData) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i = protobuf_go_lite.EncodeRawBytes(dAtA, i, m.unknownFields)
 	}
+	if len(m.ErrorCauses) > 0 {
+		i = protobuf_go_lite.EncodeVarintPacked(dAtA, i, m.ErrorCauses)
+		i--
+		dAtA[i] = 0x32
+	}
 	if m.ErrorCode != 0 {
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.ErrorCode))
 		i--
@@ -1022,6 +1066,7 @@ func (m *CallData) SizeVT() (n int) {
 	n += protobuf_go_lite.SizeBoolNonZero(1, m.Complete)
 	n += protobuf_go_lite.SizeStringNonEmpty(1, m.Error)
 	n += protobuf_go_lite.SizeVarintNonZero(1, m.ErrorCode)
+	n += protobuf_go_lite.SizeVarintPacked(1, m.ErrorCauses)
 	n += len(m.unknownFields)
 	return n
 }
@@ -1107,6 +1152,14 @@ func (x *CallData) MarshalProtoText() string {
 	if x.ErrorCode != 0 {
 		protobuf_go_lite.TextWriteFieldPrefix(&sb, initialLen, "error_code")
 		protobuf_go_lite.TextWriteStringer(&sb, ErrorCode(x.ErrorCode))
+	}
+	if len(x.ErrorCauses) > 0 {
+		protobuf_go_lite.TextWriteListStart(&sb, initialLen, "error_causes")
+		for i, v := range x.ErrorCauses {
+			protobuf_go_lite.TextWriteListSeparator(&sb, i)
+			protobuf_go_lite.TextWriteStringer(&sb, ErrorCode(v))
+		}
+		protobuf_go_lite.TextWriteListEnd(&sb)
 	}
 	return protobuf_go_lite.TextFinishMessage(&sb)
 }
@@ -1358,6 +1411,40 @@ func (m *CallData) UnmarshalVT(dAtA []byte) error {
 			m.ErrorCode = ErrorCode(_v)
 			if err != nil {
 				return err
+			}
+		case 6:
+			if wireType == 0 {
+				var v ErrorCode
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				v = ErrorCode(_v)
+				if err != nil {
+					return err
+				}
+				m.ErrorCauses = append(m.ErrorCauses, v)
+			} else if wireType == 2 {
+				packedStart, postIndex, err := protobuf_go_lite.DecodeLengthDelimited(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				iNdEx = packedStart
+				var elementCount int
+				elementCount = protobuf_go_lite.PackedVarintElementCount(dAtA[iNdEx:postIndex])
+				if elementCount != 0 && len(m.ErrorCauses) == 0 {
+					m.ErrorCauses = make([]ErrorCode, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v ErrorCode
+					var _v uint64
+					_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+					v = ErrorCode(_v)
+					if err != nil {
+						return err
+					}
+					m.ErrorCauses = append(m.ErrorCauses, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field ErrorCauses", wireType)
 			}
 		default:
 			iNdEx = preIndex

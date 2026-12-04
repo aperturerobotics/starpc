@@ -13,8 +13,9 @@ import { createMessageType } from '@aptre/protobuf-es-lite/message'
  * registers each in every process that produces or tests it; a receiver
  * that registers no sentinel for a code keeps the code when it forwards the
  * error. When an error's chain holds several identities, the sender sends
- * the outermost, in the order Go's errors.Is walks the chain; among several
- * at one link, the lowest code.
+ * each once, in the order Go's errors.Is walks the chain and, among several at
+ * one link, in ascending code order: the first as CallData.error_code and the
+ * rest as CallData.error_causes.
  *
  * @generated from enum srpc.ErrorCode
  */
@@ -132,10 +133,17 @@ export interface CallData {
    */
   error?: string
   /**
-   * ErrorCode carries the error's identity, kept through RPC forwarding.
-   * A nonzero code implies complete=true; Error retains the diagnostic text.
+   * ErrorCode carries the error's identity, kept through RPC forwarding: the
+   * outermost one where its chain holds several. A nonzero code implies
+   * complete=true; Error retains the diagnostic text.
    */
   errorCode?: ErrorCode
+  /**
+   * ErrorCauses are the further identities in the error's chain, in the order
+   * Go's errors.Is walks it, each once. They are set only with ErrorCode, so a
+   * receiver can match every identity the sender's chain held.
+   */
+  errorCauses?: ErrorCode[]
 }
 
 export const CallData: MessageType<CallData> =
@@ -145,4 +153,5 @@ export const CallData: MessageType<CallData> =
     [3, 'complete', 8],
     [4, 'error', 9],
     [5, 'error_code', 14, 0, ErrorCode_Enum],
+    [6, 'error_causes', 14, 3, ErrorCode_Enum],
   ])

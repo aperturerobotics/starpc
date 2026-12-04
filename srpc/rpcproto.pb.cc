@@ -65,6 +65,8 @@ PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
 inline constexpr CallData::Impl_::Impl_(
     ::_pbi::ConstantInitialized) noexcept
       : _cached_size_{0},
+        error_causes_{},
+        _error_causes_cached_byte_size_{0},
         data_(
             &::google::protobuf::internal::fixed_address_empty_string,
             ::_pbi::ConstantInitialized()),
@@ -147,17 +149,19 @@ const ::uint32_t
         3,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::srpc::CallData, _impl_._has_bits_),
-        8, // hasbit index offset
+        9, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::srpc::CallData, _impl_.data_),
         PROTOBUF_FIELD_OFFSET(::srpc::CallData, _impl_.data_is_zero_),
         PROTOBUF_FIELD_OFFSET(::srpc::CallData, _impl_.complete_),
         PROTOBUF_FIELD_OFFSET(::srpc::CallData, _impl_.error_),
         PROTOBUF_FIELD_OFFSET(::srpc::CallData, _impl_.error_code_),
-        0,
-        2,
-        3,
+        PROTOBUF_FIELD_OFFSET(::srpc::CallData, _impl_.error_causes_),
         1,
+        3,
         4,
+        2,
+        5,
+        0,
 };
 
 static const ::_pbi::MigrationSchema
@@ -179,10 +183,11 @@ const char descriptor_table_protodef_github_2ecom_2faperturerobotics_2fstarpc_2f
     "data\030\002 \001(\0132\016.srpc.CallDataH\000\022\025\n\013call_can"
     "cel\030\003 \001(\010H\000B\006\n\004body\"X\n\tCallStart\022\023\n\013rpc_"
     "service\030\001 \001(\t\022\022\n\nrpc_method\030\002 \001(\t\022\014\n\004dat"
-    "a\030\003 \001(\014\022\024\n\014data_is_zero\030\004 \001(\010\"t\n\010CallDat"
-    "a\022\014\n\004data\030\001 \001(\014\022\024\n\014data_is_zero\030\002 \001(\010\022\020\n"
-    "\010complete\030\003 \001(\010\022\r\n\005error\030\004 \001(\t\022#\n\nerror_"
-    "code\030\005 \001(\0162\017.srpc.ErrorCode*\204\001\n\tErrorCod"
+    "a\030\003 \001(\014\022\024\n\014data_is_zero\030\004 \001(\010\"\233\001\n\010CallDa"
+    "ta\022\014\n\004data\030\001 \001(\014\022\024\n\014data_is_zero\030\002 \001(\010\022\020"
+    "\n\010complete\030\003 \001(\010\022\r\n\005error\030\004 \001(\t\022#\n\nerror"
+    "_code\030\005 \001(\0162\017.srpc.ErrorCode\022%\n\014error_ca"
+    "uses\030\006 \003(\0162\017.srpc.ErrorCode*\204\001\n\tErrorCod"
     "e\022\026\n\022ERROR_CODE_UNKNOWN\020\000\022\024\n\020ERROR_CODE_"
     "RESET\020\001\022\'\n#ERROR_CODE_CLOSED_BEFORE_COMP"
     "LETION\020\002\022 \n\034ERROR_CODE_DEADLINE_EXCEEDED"
@@ -192,7 +197,7 @@ static ::absl::once_flag descriptor_table_github_2ecom_2faperturerobotics_2fstar
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_github_2ecom_2faperturerobotics_2fstarpc_2fsrpc_2frpcproto_2eproto = {
     false,
     false,
-    530,
+    570,
     descriptor_table_protodef_github_2ecom_2faperturerobotics_2fstarpc_2fsrpc_2frpcproto_2eproto,
     "github.com/aperturerobotics/starpc/srpc/rpcproto.proto",
     &descriptor_table_github_2ecom_2faperturerobotics_2fstarpc_2fsrpc_2frpcproto_2eproto_once,
@@ -1015,6 +1020,8 @@ PROTOBUF_NDEBUG_INLINE CallData::Impl_::Impl_(
     [[maybe_unused]] const ::srpc::CallData& from_msg)
       : _has_bits_{from._has_bits_},
         _cached_size_{0},
+        error_causes_{visibility, arena, from.error_causes_},
+        _error_causes_cached_byte_size_{0},
         data_(arena, from.data_),
         error_(arena, from.error_) {}
 
@@ -1045,6 +1052,8 @@ PROTOBUF_NDEBUG_INLINE CallData::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
     [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
       : _cached_size_{0},
+        error_causes_{visibility, arena},
+        _error_causes_cached_byte_size_{0},
         data_(arena),
         error_(arena) {}
 
@@ -1079,8 +1088,20 @@ inline void* PROTOBUF_NONNULL CallData::PlacementNew_(
   return ::new (mem) CallData(arena);
 }
 constexpr auto CallData::InternalNewImpl_() {
-  return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(CallData),
-                                            alignof(CallData));
+  constexpr auto arena_bits = ::google::protobuf::internal::EncodePlacementArenaOffsets({
+      PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_causes_) +
+          decltype(CallData::_impl_.error_causes_)::
+              InternalGetArenaOffset(
+                  ::google::protobuf::Message::internal_visibility()),
+  });
+  if (arena_bits.has_value()) {
+    return ::google::protobuf::internal::MessageCreator::CopyInit(
+        sizeof(CallData), alignof(CallData), *arena_bits);
+  } else {
+    return ::google::protobuf::internal::MessageCreator(&CallData::PlacementNew_,
+                                 sizeof(CallData),
+                                 alignof(CallData));
+  }
 }
 constexpr auto CallData::InternalGenerateClassData_() {
   return ::google::protobuf::internal::ClassDataFull{
@@ -1116,16 +1137,16 @@ CallData::GetClassData() const {
   return CallData_class_data_.base();
 }
 PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1
-const ::_pbi::TcParseTable<3, 5, 0, 27, 2>
+const ::_pbi::TcParseTable<3, 6, 0, 27, 2>
 CallData::_table_ = {
   {
     PROTOBUF_FIELD_OFFSET(CallData, _impl_._has_bits_),
     0, // no _extensions_
-    5, 56,  // max_field_number, fast_idx_mask
+    6, 56,  // max_field_number, fast_idx_mask
     offsetof(decltype(_table_), field_lookup_table),
-    4294967264,  // skipmap
+    4294967232,  // skipmap
     offsetof(decltype(_table_), field_entries),
-    5,  // num_field_entries
+    6,  // num_field_entries
     0,  // num_aux_entries
     offsetof(decltype(_table_), field_names),  // no aux_entries
     CallData_class_data_.base(),
@@ -1138,39 +1159,44 @@ CallData::_table_ = {
     {::_pbi::TcParser::MiniParse, {}},
     // bytes data = 1;
     {::_pbi::TcParser::FastBS1,
-     {10, 0, 0,
+     {10, 1, 0,
       PROTOBUF_FIELD_OFFSET(CallData, _impl_.data_)}},
     // bool data_is_zero = 2;
-    {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(CallData, _impl_.data_is_zero_), 2>(),
-     {16, 2, 0,
+    {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(CallData, _impl_.data_is_zero_), 3>(),
+     {16, 3, 0,
       PROTOBUF_FIELD_OFFSET(CallData, _impl_.data_is_zero_)}},
     // bool complete = 3;
-    {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(CallData, _impl_.complete_), 3>(),
-     {24, 3, 0,
+    {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(CallData, _impl_.complete_), 4>(),
+     {24, 4, 0,
       PROTOBUF_FIELD_OFFSET(CallData, _impl_.complete_)}},
     // string error = 4;
     {::_pbi::TcParser::FastUS1,
-     {34, 1, 0,
+     {34, 2, 0,
       PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_)}},
     // .srpc.ErrorCode error_code = 5;
-    {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(CallData, _impl_.error_code_), 4>(),
-     {40, 4, 0,
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(CallData, _impl_.error_code_), 5>(),
+     {40, 5, 0,
       PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_code_)}},
-    {::_pbi::TcParser::MiniParse, {}},
+    // repeated .srpc.ErrorCode error_causes = 6;
+    {::_pbi::TcParser::FastV32P1,
+     {50, 0, 0,
+      PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_causes_)}},
     {::_pbi::TcParser::MiniParse, {}},
   }}, {{
     65535, 65535
   }}, {{
     // bytes data = 1;
-    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.data_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kBytes | ::_fl::kRepAString)},
+    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.data_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kBytes | ::_fl::kRepAString)},
     // bool data_is_zero = 2;
-    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.data_is_zero_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
+    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.data_is_zero_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
     // bool complete = 3;
-    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.complete_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
+    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.complete_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
     // string error = 4;
-    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
     // .srpc.ErrorCode error_code = 5;
-    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_code_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kOpenEnum)},
+    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_code_), _Internal::kHasBitsOffset + 5, 0, (0 | ::_fl::kFcOptional | ::_fl::kOpenEnum)},
+    // repeated .srpc.ErrorCode error_causes = 6;
+    {PROTOBUF_FIELD_OFFSET(CallData, _impl_.error_causes_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcRepeated | ::_fl::kPackedOpenEnum)},
   }},
   // no aux_entries
   {{
@@ -1187,15 +1213,18 @@ PROTOBUF_NOINLINE void CallData::Clear() {
   (void) cached_has_bits;
 
   cached_has_bits = _impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000003U)) {
-    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
-      _impl_.data_.ClearNonDefaultToEmpty();
+  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+    if (CheckHasBitForRepeated(cached_has_bits, 0x00000001U)) {
+      _impl_.error_causes_.Clear();
     }
     if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _impl_.data_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       _impl_.error_.ClearNonDefaultToEmpty();
     }
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x0000001cU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x00000038U)) {
     ::memset(&_impl_.data_is_zero_, 0, static_cast<::size_t>(
         reinterpret_cast<char*>(&_impl_.error_code_) -
         reinterpret_cast<char*>(&_impl_.data_is_zero_)) + sizeof(_impl_.error_code_));
@@ -1224,7 +1253,7 @@ PROTOBUF_NOINLINE void CallData::Clear() {
 
   cached_has_bits = this_._impl_._has_bits_[0];
   // bytes data = 1;
-  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
     if (!this_._internal_data().empty()) {
       const ::std::string& _s = this_._internal_data();
       target = stream->WriteBytesMaybeAliased(1, _s, target);
@@ -1232,7 +1261,7 @@ PROTOBUF_NOINLINE void CallData::Clear() {
   }
 
   // bool data_is_zero = 2;
-  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
     if (this_._internal_data_is_zero() != 0) {
       target = stream->EnsureSpace(target);
       target = ::_pbi::WireFormatLite::WriteBoolToArray(
@@ -1241,7 +1270,7 @@ PROTOBUF_NOINLINE void CallData::Clear() {
   }
 
   // bool complete = 3;
-  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
     if (this_._internal_complete() != 0) {
       target = stream->EnsureSpace(target);
       target = ::_pbi::WireFormatLite::WriteBoolToArray(
@@ -1250,7 +1279,7 @@ PROTOBUF_NOINLINE void CallData::Clear() {
   }
 
   // string error = 4;
-  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
     if (!this_._internal_error().empty()) {
       const ::std::string& _s = this_._internal_error();
       ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
@@ -1260,11 +1289,22 @@ PROTOBUF_NOINLINE void CallData::Clear() {
   }
 
   // .srpc.ErrorCode error_code = 5;
-  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000020U)) {
     if (this_._internal_error_code() != 0) {
       target = stream->EnsureSpace(target);
       target = ::_pbi::WireFormatLite::WriteEnumToArray(
           5, this_._internal_error_code(), target);
+    }
+  }
+
+  // repeated .srpc.ErrorCode error_causes = 6;
+  if (CheckHasBitForRepeated(cached_has_bits, 0x00000001U)) {
+    {
+      ::size_t byte_size = this_._impl_._error_causes_cached_byte_size_.Get();
+      if (byte_size > 0) {
+        target = stream->WriteEnumPacked(
+            6, this_._internal_error_causes(), byte_size, target);
+      }
     }
   }
 
@@ -1293,35 +1333,40 @@ PROTOBUF_NOINLINE void CallData::Clear() {
 
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x0000001fU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000003fU)) {
+    // repeated .srpc.ErrorCode error_causes = 6;
+    if (CheckHasBitForRepeated(cached_has_bits, 0x00000001U)) {
+      total_size += ::_pbi::WireFormatLite::EnumSizeWithPackedTagSize(
+          this_._internal_error_causes(), 1, this_._impl_._error_causes_cached_byte_size_);
+    }
     // bytes data = 1;
-    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
       if (!this_._internal_data().empty()) {
         total_size += 1 + ::google::protobuf::internal::WireFormatLite::BytesSize(
                                         this_._internal_data());
       }
     }
     // string error = 4;
-    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       if (!this_._internal_error().empty()) {
         total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
                                         this_._internal_error());
       }
     }
     // bool data_is_zero = 2;
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       if (this_._internal_data_is_zero() != 0) {
         total_size += 2;
       }
     }
     // bool complete = 3;
-    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (this_._internal_complete() != 0) {
         total_size += 2;
       }
     }
     // .srpc.ErrorCode error_code = 5;
-    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
       if (this_._internal_error_code() != 0) {
         total_size += 1 +
                       ::_pbi::WireFormatLite::EnumSize(this_._internal_error_code());
@@ -1346,8 +1391,11 @@ void CallData::MergeImpl(::google::protobuf::MessageLite& to_msg,
   (void)cached_has_bits;
 
   cached_has_bits = from._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x0000001fU)) {
-    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000003fU)) {
+    if (CheckHasBitForRepeated(cached_has_bits, 0x00000001U)) {
+      _this->_internal_mutable_error_causes()->MergeFrom(from._internal_error_causes());
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
       if (!from._internal_data().empty()) {
         _this->_internal_set_data(from._internal_data());
       } else {
@@ -1356,7 +1404,7 @@ void CallData::MergeImpl(::google::protobuf::MessageLite& to_msg,
         }
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       if (!from._internal_error().empty()) {
         _this->_internal_set_error(from._internal_error());
       } else {
@@ -1365,17 +1413,17 @@ void CallData::MergeImpl(::google::protobuf::MessageLite& to_msg,
         }
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       if (from._internal_data_is_zero() != 0) {
         _this->_impl_.data_is_zero_ = from._impl_.data_is_zero_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (from._internal_complete() != 0) {
         _this->_impl_.complete_ = from._impl_.complete_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
       if (from._internal_error_code() != 0) {
         _this->_impl_.error_code_ = from._impl_.error_code_;
       }
@@ -1400,6 +1448,7 @@ void CallData::InternalSwap(CallData* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) 
   ABSL_DCHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  _impl_.error_causes_.InternalSwap(&other->_impl_.error_causes_);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.data_, &other->_impl_.data_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.error_, &other->_impl_.error_, arena);
   ::google::protobuf::internal::memswap<

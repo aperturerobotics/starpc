@@ -58,10 +58,16 @@ pub struct CallData {
     /// If set, implies complete=true.
     #[prost(string, tag = "4")]
     pub error: ::prost::alloc::string::String,
-    /// ErrorCode carries the error's identity, kept through RPC forwarding.
-    /// A nonzero code implies complete=true; Error retains the diagnostic text.
+    /// ErrorCode carries the error's identity, kept through RPC forwarding: the
+    /// outermost one where its chain holds several. A nonzero code implies
+    /// complete=true; Error retains the diagnostic text.
     #[prost(enumeration = "ErrorCode", tag = "5")]
     pub error_code: i32,
+    /// ErrorCauses are the further identities in the error's chain, in the order
+    /// Go's errors.Is walks it, each once. They are set only with ErrorCode, so a
+    /// receiver can match every identity the sender's chain held.
+    #[prost(enumeration = "ErrorCode", repeated, tag = "6")]
+    pub error_causes: ::prost::alloc::vec::Vec<i32>,
 }
 /// ErrorCode identifies a call's error so the caller can tell it apart from
 /// other errors without matching its text. Codes below 1024 belong to starpc.
@@ -69,8 +75,9 @@ pub struct CallData {
 /// registers each in every process that produces or tests it; a receiver
 /// that registers no sentinel for a code keeps the code when it forwards the
 /// error. When an error's chain holds several identities, the sender sends
-/// the outermost, in the order Go's errors.Is walks the chain; among several
-/// at one link, the lowest code.
+/// each once, in the order Go's errors.Is walks the chain and, among several at
+/// one link, in ascending code order: the first as CallData.error_code and the
+/// rest as CallData.error_causes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum ErrorCode {

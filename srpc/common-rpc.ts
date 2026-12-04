@@ -11,7 +11,7 @@ import {
 } from './rpcproto.pb.js'
 import {
   ERR_RPC_ABORT,
-  errorCodeOf,
+  errorCodesOf,
   RemoteRPCError,
   TransportError,
 } from './errors.js'
@@ -92,7 +92,7 @@ export class CommonRPC {
     complete?: boolean,
     error?: string,
     writeOptions?: WritePacketOptions,
-    errorCode = ErrorCode.UNKNOWN,
+    errorCodes: readonly ErrorCode[] = [],
   ) {
     // Encode the diagnostic and transport classification in the same packet.
     const callData: CompleteMessage<CallData> = {
@@ -100,7 +100,8 @@ export class CommonRPC {
       dataIsZero: !!data && data.length === 0,
       complete: complete || false,
       error: error || '',
-      errorCode,
+      errorCode: errorCodes[0] ?? ErrorCode.UNKNOWN,
+      errorCauses: errorCodes.slice(1),
     }
     await this.writePacket(
       {
@@ -233,13 +234,14 @@ export class CommonRPC {
     const code = packet.errorCode ?? ErrorCode.UNKNOWN
     const remoteError =
       code === ErrorCode.RESET || code === ErrorCode.CLOSED_BEFORE_COMPLETION
-        ? new TransportError(code, packet.error ?? '')
+        ? new TransportError(code, packet.error ?? '', packet.errorCauses ?? [])
         : packet.error || code !== ErrorCode.UNKNOWN
           ? new RemoteRPCError(
               this.service,
               this.method,
               packet.error ?? '',
               code,
+              code === ErrorCode.UNKNOWN ? [] : (packet.errorCauses ?? []),
             )
           : undefined
     if (remoteError) {
@@ -270,8 +272,8 @@ export class CommonRPC {
     // note: this does nothing if _source is already ended.
     // A code with empty text still fails the call: without it, complete
     // alone would read as success.
-    const code = err ? errorCodeOf(err) : ErrorCode.UNKNOWN
-    if (err && (err.message || code !== ErrorCode.UNKNOWN)) {
+    const codes = err ? errorCodesOf(err) : []
+    if (err && (err.message || codes.length !== 0)) {
       await this.writeCallDataPacket(
         undefined,
         true,
@@ -280,7 +282,7 @@ export class CommonRPC {
           allowClosed: true,
           waitForDrain: false,
         },
-        code,
+        codes,
       )
     }
     this.writeDrainAbort.abort()

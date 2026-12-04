@@ -2,6 +2,9 @@ package srpc
 
 import (
 	"context"
+	stderrors "errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/pkg/errors"
@@ -10,11 +13,20 @@ import (
 // errTestApplication is an application sentinel registered for the tests.
 var errTestApplication = errors.New("test application refusal")
 
-// testApplicationCode is the code registered for errTestApplication.
-const testApplicationCode = MinApplicationErrorCode + 7
+// errTestOutcome is a second application sentinel, one that must survive
+// whatever order a chain names it in, as an unknown commit outcome must.
+var errTestOutcome = errors.New("test outcome unknown")
+
+// testApplicationCode and testOutcomeCode are the codes registered for the
+// test sentinels.
+const (
+	testApplicationCode = MinApplicationErrorCode + 7
+	testOutcomeCode     = MinApplicationErrorCode + 8
+)
 
 func init() {
 	RegisterErrorCode(testApplicationCode, errTestApplication)
+	RegisterErrorCode(testOutcomeCode, errTestOutcome)
 }
 
 // classifiedError is an outer identity wrapping an inner one, as an unknown
@@ -27,28 +39,31 @@ func (e *classifiedError) Error() string        { return e.outer.Error() + ": " 
 func (e *classifiedError) Is(target error) bool { return target == e.outer }
 func (e *classifiedError) Unwrap() error        { return e.inner }
 
-// TestForwardedRemoteError preserves an error's identity across two proxy
-// hops: transport loss, registered application sentinels, wrapped errors, the
-// outermost of nested identities, and codes no sentinel claims. A message that
-// only matches a sentinel's text gains no identity.
+// TestForwardedRemoteError preserves an error's identities across two proxy
+// hops: transport loss, registered application sentinels, wrapped errors,
+// nested and joined identities in either order, and codes no sentinel claims.
+// For every registered sentinel, errors.Is on the forwarded error answers as
+// it does on the original. A message that only matches a sentinel's text
+// gains no identity.
 func TestForwardedRemoteError(t *testing.T) {
-	sentinels := []error{ErrReset, ErrClosedBeforeCompletion, context.DeadlineExceeded, errTestApplication}
+	sentinels := []error{ErrReset, ErrClosedBeforeCompletion, context.DeadlineExceeded, errTestApplication, errTestOutcome}
 	for _, tc := range []struct {
 		original error
-		// want is the sentinel the forwarded error matches, or nil for none.
-		want error
-		// code is the code the forwarded error carries.
-		code ErrorCode
+		// codes are the identities the forwarded error carries, outermost first.
+		codes []ErrorCode
 	}{
-		{ErrReset, ErrReset, ErrorCode_ERROR_CODE_RESET},
-		{errors.Wrap(ErrReset, "plugin transport"), ErrReset, ErrorCode_ERROR_CODE_RESET},
-		{ErrClosedBeforeCompletion, ErrClosedBeforeCompletion, ErrorCode_ERROR_CODE_CLOSED_BEFORE_COMPLETION},
-		{errors.Wrap(ErrClosedBeforeCompletion, "plugin transport"), ErrClosedBeforeCompletion, ErrorCode_ERROR_CODE_CLOSED_BEFORE_COMPLETION},
-		{errors.New(ErrReset.Error()), nil, ErrorCode_ERROR_CODE_UNKNOWN},
-		{errors.Wrap(context.DeadlineExceeded, "commit"), context.DeadlineExceeded, ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED},
-		{errors.Wrap(errTestApplication, "replay"), errTestApplication, testApplicationCode},
-		{&classifiedError{outer: errTestApplication, inner: context.DeadlineExceeded}, errTestApplication, testApplicationCode},
-		{NewRemoteError(MinApplicationErrorCode+99, "unregistered"), nil, MinApplicationErrorCode + 99},
+		{ErrReset, []ErrorCode{ErrorCode_ERROR_CODE_RESET}},
+		{errors.Wrap(ErrReset, "plugin transport"), []ErrorCode{ErrorCode_ERROR_CODE_RESET}},
+		{ErrClosedBeforeCompletion, []ErrorCode{ErrorCode_ERROR_CODE_CLOSED_BEFORE_COMPLETION}},
+		{errors.Wrap(ErrClosedBeforeCompletion, "plugin transport"), []ErrorCode{ErrorCode_ERROR_CODE_CLOSED_BEFORE_COMPLETION}},
+		{errors.New(ErrReset.Error()), nil},
+		{errors.Wrap(context.DeadlineExceeded, "commit"), []ErrorCode{ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED}},
+		{errors.Wrap(errTestApplication, "replay"), []ErrorCode{testApplicationCode}},
+		{&classifiedError{outer: errTestApplication, inner: context.DeadlineExceeded}, []ErrorCode{testApplicationCode, ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED}},
+		{stderrors.Join(fmt.Errorf("head moved: %w", errTestApplication), errTestOutcome), []ErrorCode{testApplicationCode, testOutcomeCode}},
+		{stderrors.Join(errTestOutcome, errTestApplication), []ErrorCode{testOutcomeCode, testApplicationCode}},
+		{fmt.Errorf("%w: %w", errTestApplication, errors.Wrap(errTestOutcome, "settle")), []ErrorCode{testApplicationCode, testOutcomeCode}},
+		{NewRemoteError("unregistered", MinApplicationErrorCode+99, testOutcomeCode), []ErrorCode{MinApplicationErrorCode + 99, testOutcomeCode}},
 	} {
 		t.Run(tc.original.Error(), func(t *testing.T) {
 			// Forward a real failure through two server/client packet boundaries.
@@ -76,12 +91,15 @@ func TestForwardedRemoteError(t *testing.T) {
 				t.Fatalf("forwarded diagnostic = %v, want %v", err, tc.original)
 			}
 			for _, sentinel := range sentinels {
-				if errors.Is(err, sentinel) != (sentinel == tc.want) {
-					t.Fatalf("forwarded error %v: errors.Is(%v) = %v", err, sentinel, !(sentinel == tc.want))
+				if got, want := errors.Is(err, sentinel), errors.Is(tc.original, sentinel); got != want {
+					t.Fatalf("forwarded error %v: errors.Is(%v) = %v, want %v", err, sentinel, got, want)
 				}
 			}
-			if code := ErrorCodeOf(err); code != tc.code {
-				t.Fatalf("forwarded code = %v, want %v", code, tc.code)
+			if codes := ErrorCodesOf(err); !slices.Equal(codes, tc.codes) {
+				t.Fatalf("forwarded codes = %v, want %v", codes, tc.codes)
+			}
+			if local := RemoteErrorOf(tc.original); local.Error() != err.Error() || !slices.Equal(local.Codes(), tc.codes) {
+				t.Fatalf("RemoteErrorOf = %v %v, want the forwarded error", local, local.Codes())
 			}
 		})
 	}

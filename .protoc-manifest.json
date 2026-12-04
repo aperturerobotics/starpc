@@ -53,7 +53,7 @@
       "protoFiles": ["rpcstream/rpcstream.proto"]
     },
     "github.com/aperturerobotics/starpc/srpc": {
-      "hash": "19a6fcdbd15fa3af69c5e1468c364ca34619b12c2b63b851736b5bb130e2edb0",
+      "hash": "d404aa4962f641e3a2c1a0f625b2a23e6cd69be48fcb04b1abe9bbeb03ceaf9b",
       "generatedFiles": [
         "srpc/rpcproto.pb.cc",
         "srpc/rpcproto.pb.go",

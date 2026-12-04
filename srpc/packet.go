@@ -96,16 +96,21 @@ func NewCallDataPacket(data []byte, dataIsZero bool, complete bool, err error) *
 	if err != nil {
 		errStr = err.Error()
 	}
-	code := ErrorCodeOf(err)
+	var code ErrorCode
+	codes := ErrorCodesOf(err)
+	if len(codes) != 0 {
+		code = codes[0]
+	}
 
 	// Build the schema-defined terminal packet.
 	return &Packet{Body: &Packet_CallData{
 		CallData: &CallData{
-			Data:       data,
-			DataIsZero: dataIsZero,
-			Complete:   err != nil || complete,
-			Error:      errStr,
-			ErrorCode:  code,
+			Data:        data,
+			DataIsZero:  dataIsZero,
+			Complete:    err != nil || complete,
+			Error:       errStr,
+			ErrorCode:   code,
+			ErrorCauses: codes[min(1, len(codes)):],
 		},
 	}}
 }

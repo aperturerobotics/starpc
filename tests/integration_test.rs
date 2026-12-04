@@ -368,6 +368,7 @@ async fn test_codec_wire_format() {
             complete: true,
             error: String::new(),
             error_code: 0,
+            error_causes: vec![],
         })),
     };
 
@@ -389,6 +390,7 @@ async fn test_codec_wire_format() {
             complete: false,
             error: String::new(),
             error_code: 0,
+            error_causes: vec![],
         })),
     };
 
@@ -437,6 +439,7 @@ async fn test_packet_validation() {
             complete: false,
             error: String::new(),
             error_code: 0,
+            error_causes: vec![],
         })),
     };
     assert!(valid_data.validate().is_ok());
@@ -449,6 +452,7 @@ async fn test_packet_validation() {
             complete: false,
             error: String::new(),
             error_code: 0,
+            error_causes: vec![],
         })),
     };
     assert!(invalid_data.validate().is_err());

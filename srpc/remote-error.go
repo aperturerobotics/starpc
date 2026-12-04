@@ -14,19 +14,31 @@ import (
 const MinApplicationErrorCode ErrorCode = 1024
 
 // RemoteError is a call's error as the remote end reported it: the remote
-// diagnostic and its ErrorCode. errors.Is matches it against the sentinel this
-// process registered for its code, if any. Forwarded, it keeps its code even
-// through a process that registers no sentinel for it.
+// diagnostic and the identities its error chain held, outermost first.
+// errors.Is matches it against each sentinel this process registered for one
+// of its codes. Forwarded, it keeps every code, even through a process that
+// registers no sentinel for some of them.
 type RemoteError struct {
-	// code is the error's identity received in the completion packet.
-	code ErrorCode
+	// codes are the error's identities from the completion packet, in the
+	// order errors.Is walked the remote chain.
+	codes []ErrorCode
 	// message is the original diagnostic, without forwarding prefixes.
 	message string
 }
 
-// NewRemoteError constructs the error a remote end reported with code.
-func NewRemoteError(code ErrorCode, message string) *RemoteError {
-	return &RemoteError{code: code, message: message}
+// NewRemoteError constructs the error a remote end reported with codes, the
+// identities its chain held, outermost first.
+func NewRemoteError(message string, codes ...ErrorCode) *RemoteError {
+	return &RemoteError{codes: slices.Clone(codes), message: message}
+}
+
+// RemoteErrorOf returns err as a caller receives it across a call: its text
+// and the identities ErrorCodesOf finds, or nil for a nil err.
+func RemoteErrorOf(err error) *RemoteError {
+	if err == nil {
+		return nil
+	}
+	return &RemoteError{codes: ErrorCodesOf(err), message: err.Error()}
 }
 
 // Error returns the original remote diagnostic.
@@ -34,18 +46,22 @@ func (e *RemoteError) Error() string {
 	return e.message
 }
 
-// Code returns the error's identity as the remote end reported it.
-func (e *RemoteError) Code() ErrorCode {
-	return e.code
+// Codes returns the error's identities as the remote end reported them,
+// outermost first. The caller must not modify the slice.
+func (e *RemoteError) Codes() []ErrorCode {
+	return e.codes
 }
 
-// Unwrap returns the sentinel this process registered for the error's code,
-// or nil when none is registered.
-func (e *RemoteError) Unwrap() error {
-	if r := errorCodes.Load().byCode[e.code]; r != nil {
-		return r.sentinel
+// Unwrap returns the sentinels this process registered for the error's codes.
+func (e *RemoteError) Unwrap() []error {
+	byCode := errorCodes.Load().byCode
+	var sentinels []error
+	for _, code := range e.codes {
+		if r := byCode[code]; r != nil {
+			sentinels = append(sentinels, r.sentinel)
+		}
 	}
-	return nil
+	return sentinels
 }
 
 // registeredCode is one sentinel and the code that identifies it on the wire.
@@ -137,28 +153,33 @@ func registerErrorCode(code ErrorCode, sentinel error) {
 	errorCodes.Store(next)
 }
 
-// ErrorCodeOf returns the code that identifies err on the wire, or
-// ERROR_CODE_UNKNOWN for none. It walks err's chain from the outside in, in
-// the order errors.Is does, and returns the first identity it meets: a
-// registered sentinel, the lowest code if one link matches several, or a
-// RemoteError, whose code it keeps even when this
-// process registers no sentinel for it. The outermost identity wins because
-// the wrapper that added it classified the causes beneath it, as an unknown
-// outcome classifies the deadline that interrupted a commit.
-func ErrorCodeOf(err error) ErrorCode {
-	code, _ := errorCodes.Load().codeOf(err)
-	return code
+// ErrorCodesOf returns the identities that describe err on the wire,
+// outermost first, or nil for none. It walks err's whole chain in the order
+// errors.Is does and collects each identity once: a registered sentinel, in
+// ascending code order where one link matches several, and every code of a
+// RemoteError, even one this process registers no sentinel for. Sending every
+// identity keeps errors.Is on the receiver equal to errors.Is on the sender
+// for each registered sentinel, whatever order the chain names them in.
+func ErrorCodesOf(err error) []ErrorCode {
+	return errorCodes.Load().appendCodes(nil, err)
 }
 
-// codeOf returns the first identity on err's chain and whether it found one.
-func (reg *codeRegistry) codeOf(err error) (ErrorCode, bool) {
+// appendCodes appends the identities on err's chain that codes lacks.
+func (reg *codeRegistry) appendCodes(codes []ErrorCode, err error) []ErrorCode {
 	for err != nil {
+		// A remote error's codes are its whole chain, and its Unwrap only
+		// repeats the registered part of them.
 		if remote, ok := err.(*RemoteError); ok {
-			return remote.code, true
+			for _, code := range remote.codes {
+				codes = appendCode(codes, code)
+			}
+			return codes
 		}
+
+		// Collect the sentinels this link is, then walk its causes.
 		for _, r := range reg.sorted {
 			if r.matches(err) {
-				return r.code, true
+				codes = appendCode(codes, r.code)
 			}
 		}
 		switch x := err.(type) {
@@ -166,14 +187,20 @@ func (reg *codeRegistry) codeOf(err error) (ErrorCode, bool) {
 			err = x.Unwrap()
 		case interface{ Unwrap() []error }:
 			for _, cause := range x.Unwrap() {
-				if code, ok := reg.codeOf(cause); ok {
-					return code, true
-				}
+				codes = reg.appendCodes(codes, cause)
 			}
-			return ErrorCode_ERROR_CODE_UNKNOWN, false
+			return codes
 		default:
-			return ErrorCode_ERROR_CODE_UNKNOWN, false
+			return codes
 		}
 	}
-	return ErrorCode_ERROR_CODE_UNKNOWN, false
+	return codes
+}
+
+// appendCode appends code unless codes already holds it or it is unknown.
+func appendCode(codes []ErrorCode, code ErrorCode) []ErrorCode {
+	if code == ErrorCode_ERROR_CODE_UNKNOWN || slices.Contains(codes, code) {
+		return codes
+	}
+	return append(codes, code)
 }

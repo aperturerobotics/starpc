@@ -155,6 +155,7 @@ mod tests {
                 complete: true,
                 error: String::new(),
                 error_code: 0,
+                error_causes: vec![],
             })),
         };
 
@@ -191,6 +192,7 @@ mod tests {
                 complete: false,
                 error: String::new(),
                 error_code: 0,
+                error_causes: vec![],
             })),
         };
 
@@ -225,6 +227,7 @@ mod tests {
                 complete: false,
                 error: String::new(),
                 error_code: 0,
+                error_causes: vec![],
             })),
         };
 

@@ -39,6 +39,7 @@ pub fn new_call_data(data: Vec<u8>) -> Packet {
             complete: false,
             error: String::new(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         })),
     }
 }
@@ -57,6 +58,7 @@ pub fn new_call_data_full(data: Option<Bytes>, complete: bool, error: Option<Str
             complete: complete || error.is_some(),
             error: error.unwrap_or_default(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         })),
     }
 }
@@ -70,6 +72,7 @@ pub fn new_call_complete() -> Packet {
             complete: true,
             error: String::new(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         })),
     }
 }
@@ -83,6 +86,7 @@ pub fn new_call_error(error: impl Into<String>) -> Packet {
             complete: true,
             error: error.into(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         })),
     }
 }
@@ -271,6 +275,7 @@ mod tests {
             complete: false,
             error: String::new(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         };
         assert!(cd.validate().is_ok());
     }
@@ -283,6 +288,7 @@ mod tests {
             complete: true,
             error: String::new(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         };
         assert!(cd.validate().is_ok());
     }
@@ -295,6 +301,7 @@ mod tests {
             complete: false,
             error: "some error".into(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         };
         assert!(cd.validate().is_ok());
     }
@@ -307,6 +314,7 @@ mod tests {
             complete: false,
             error: String::new(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         };
         assert!(cd.validate().is_ok());
     }
@@ -319,6 +327,7 @@ mod tests {
             complete: false,
             error: String::new(),
             error_code: ErrorCode::Unknown as i32,
+            error_causes: vec![],
         };
         assert!(matches!(cd.validate(), Err(Error::EmptyPacket)));
     }

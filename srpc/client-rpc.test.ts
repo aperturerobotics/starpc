@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ClientRPC } from './client-rpc.js'
 import {
+  errorCodesOf,
   isClosedBeforeCompletionError,
   RemoteRPCError,
   TransportError,
@@ -63,13 +64,19 @@ describe('ClientRPC', () => {
     },
   )
 
-  it('preserves an application error code through the wire encoding', async () => {
+  it('preserves application error codes through the wire encoding', async () => {
     const code = 1031 as ErrorCode
+    const cause = 1026 as ErrorCode
     const encoded = Packet.toBinary(
       Packet.create({
         body: {
           case: 'callData',
-          value: { error: 'replay waits', errorCode: code, complete: true },
+          value: {
+            error: 'replay waits',
+            errorCode: code,
+            errorCauses: [cause],
+            complete: true,
+          },
         },
       }),
     )
@@ -84,11 +91,42 @@ describe('ClientRPC', () => {
     const err = await read().catch((error: unknown) => error)
     expect(err).toBeInstanceOf(RemoteRPCError)
     expect((err as RemoteRPCError).code).toBe(code)
+    expect(errorCodesOf(err)).toEqual([code, cause])
     expect((err as RemoteRPCError).message).toBe('replay waits')
   })
 
-  it('forwards an application code whose text is empty', async () => {
+  it('preserves application causes behind a transport code', async () => {
+    const cause = 1026 as ErrorCode
+    const call = new ClientRPC('svc', 'method')
+    await call.sink(
+      packetSource(
+        Packet.create({
+          body: {
+            case: 'callData',
+            value: {
+              error: 'reset',
+              errorCode: ErrorCode.RESET,
+              errorCauses: [cause],
+              complete: true,
+            },
+          },
+        }),
+      ),
+    )
+
+    const read = async () => {
+      for await (const _ of call.rpcDataSource) {
+        throw new Error('unexpected payload')
+      }
+    }
+    const err = await read().catch((error: unknown) => error)
+    expect(err).toBeInstanceOf(TransportError)
+    expect(errorCodesOf(err)).toEqual([ErrorCode.RESET, cause])
+  })
+
+  it('forwards application codes whose text is empty', async () => {
     const code = 1031 as ErrorCode
+    const cause = 1026 as ErrorCode
     const call = new ClientRPC('svc', 'method')
     const written = new Array<Packet>()
     const drain = (async () => {
@@ -96,12 +134,13 @@ describe('ClientRPC', () => {
         written.push(packet)
       }
     })()
-    await call.close(new RemoteRPCError('svc', 'method', '', code))
+    await call.close(new RemoteRPCError('svc', 'method', '', code, [cause]))
     await drain
 
     const last = written.at(-1)?.body
     expect(last?.case).toBe('callData')
     expect(last?.case === 'callData' && last.value.errorCode).toBe(code)
+    expect(last?.case === 'callData' && last.value.errorCauses).toEqual([cause])
     expect(last?.case === 'callData' && last.value.complete).toBe(true)
   })
 

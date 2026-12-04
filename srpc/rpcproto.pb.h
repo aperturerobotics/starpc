@@ -507,12 +507,32 @@ class CallData final : public ::google::protobuf::Message
 
   // accessors -------------------------------------------------------
   enum : int {
+    kErrorCausesFieldNumber = 6,
     kDataFieldNumber = 1,
     kErrorFieldNumber = 4,
     kDataIsZeroFieldNumber = 2,
     kCompleteFieldNumber = 3,
     kErrorCodeFieldNumber = 5,
   };
+  // repeated .srpc.ErrorCode error_causes = 6;
+  int error_causes_size() const;
+  private:
+  int _internal_error_causes_size() const;
+
+  public:
+  void clear_error_causes() ;
+  public:
+  ::srpc::ErrorCode error_causes(int index) const;
+  void set_error_causes(int index, ::srpc::ErrorCode value);
+  void add_error_causes(::srpc::ErrorCode value);
+  const ::google::protobuf::RepeatedField<int>& error_causes() const;
+  ::google::protobuf::RepeatedField<int>* PROTOBUF_NONNULL mutable_error_causes();
+
+  private:
+  const ::google::protobuf::RepeatedField<int>& _internal_error_causes() const;
+  ::google::protobuf::RepeatedField<int>* PROTOBUF_NONNULL _internal_mutable_error_causes();
+
+  public:
   // bytes data = 1;
   void clear_data() ;
   const ::std::string& data() const;
@@ -577,7 +597,7 @@ class CallData final : public ::google::protobuf::Message
  private:
   class _Internal;
   friend class ::google::protobuf::internal::TcParser;
-  static const ::google::protobuf::internal::TcParseTable<3, 5,
+  static const ::google::protobuf::internal::TcParseTable<3, 6,
                                    0, 27,
                                    2>
       _table_;
@@ -599,6 +619,8 @@ class CallData final : public ::google::protobuf::Message
         const CallData& from_msg);
     ::google::protobuf::internal::HasBits<1> _has_bits_;
     ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::RepeatedField<int> error_causes_;
+    ::google::protobuf::internal::CachedSize _error_causes_cached_byte_size_;
     ::google::protobuf::internal::ArenaStringPtr data_;
     ::google::protobuf::internal::ArenaStringPtr error_;
     bool data_is_zero_;
@@ -1317,7 +1339,7 @@ inline void CallData::clear_data() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.data_.ClearToEmpty();
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000001U);
+                  0x00000002U);
 }
 inline const ::std::string& CallData::data() const
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
@@ -1327,13 +1349,13 @@ inline const ::std::string& CallData::data() const
 template <typename Arg_, typename... Args_>
 PROTOBUF_ALWAYS_INLINE void CallData::set_data(Arg_&& arg, Args_... args) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   _impl_.data_.SetBytes(static_cast<Arg_&&>(arg), args..., GetArena());
   // @@protoc_insertion_point(field_set:srpc.CallData.data)
 }
 inline ::std::string* PROTOBUF_NONNULL CallData::mutable_data()
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
-  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   ::std::string* _s = _internal_mutable_data();
   // @@protoc_insertion_point(field_mutable:srpc.CallData.data)
   return _s;
@@ -1353,10 +1375,10 @@ inline ::std::string* PROTOBUF_NONNULL CallData::_internal_mutable_data() {
 inline ::std::string* PROTOBUF_NULLABLE CallData::release_data() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   // @@protoc_insertion_point(field_release:srpc.CallData.data)
-  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000002U)) {
     return nullptr;
   }
-  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
   auto* released = _impl_.data_.Release();
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
     _impl_.data_.Set("", GetArena());
@@ -1366,9 +1388,9 @@ inline ::std::string* PROTOBUF_NULLABLE CallData::release_data() {
 inline void CallData::set_allocated_data(::std::string* PROTOBUF_NULLABLE value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (value != nullptr) {
-    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+    SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   } else {
-    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+    ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
   }
   _impl_.data_.SetAllocated(value, GetArena());
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.data_.IsDefault()) {
@@ -1382,7 +1404,7 @@ inline void CallData::clear_data_is_zero() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.data_is_zero_ = false;
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000004U);
+                  0x00000008U);
 }
 inline bool CallData::data_is_zero() const {
   // @@protoc_insertion_point(field_get:srpc.CallData.data_is_zero)
@@ -1390,7 +1412,7 @@ inline bool CallData::data_is_zero() const {
 }
 inline void CallData::set_data_is_zero(bool value) {
   _internal_set_data_is_zero(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
   // @@protoc_insertion_point(field_set:srpc.CallData.data_is_zero)
 }
 inline bool CallData::_internal_data_is_zero() const {
@@ -1407,7 +1429,7 @@ inline void CallData::clear_complete() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.complete_ = false;
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000008U);
+                  0x00000010U);
 }
 inline bool CallData::complete() const {
   // @@protoc_insertion_point(field_get:srpc.CallData.complete)
@@ -1415,7 +1437,7 @@ inline bool CallData::complete() const {
 }
 inline void CallData::set_complete(bool value) {
   _internal_set_complete(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000010U);
   // @@protoc_insertion_point(field_set:srpc.CallData.complete)
 }
 inline bool CallData::_internal_complete() const {
@@ -1432,7 +1454,7 @@ inline void CallData::clear_error() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.error_.ClearToEmpty();
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000002U);
+                  0x00000004U);
 }
 inline const ::std::string& CallData::error() const
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
@@ -1442,13 +1464,13 @@ inline const ::std::string& CallData::error() const
 template <typename Arg_, typename... Args_>
 PROTOBUF_ALWAYS_INLINE void CallData::set_error(Arg_&& arg, Args_... args) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   _impl_.error_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
   // @@protoc_insertion_point(field_set:srpc.CallData.error)
 }
 inline ::std::string* PROTOBUF_NONNULL CallData::mutable_error()
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   ::std::string* _s = _internal_mutable_error();
   // @@protoc_insertion_point(field_mutable:srpc.CallData.error)
   return _s;
@@ -1468,10 +1490,10 @@ inline ::std::string* PROTOBUF_NONNULL CallData::_internal_mutable_error() {
 inline ::std::string* PROTOBUF_NULLABLE CallData::release_error() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   // @@protoc_insertion_point(field_release:srpc.CallData.error)
-  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000002U)) {
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000004U)) {
     return nullptr;
   }
-  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
   auto* released = _impl_.error_.Release();
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
     _impl_.error_.Set("", GetArena());
@@ -1481,9 +1503,9 @@ inline ::std::string* PROTOBUF_NULLABLE CallData::release_error() {
 inline void CallData::set_allocated_error(::std::string* PROTOBUF_NULLABLE value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (value != nullptr) {
-    SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+    SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   } else {
-    ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+    ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
   }
   _impl_.error_.SetAllocated(value, GetArena());
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.error_.IsDefault()) {
@@ -1497,7 +1519,7 @@ inline void CallData::clear_error_code() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.error_code_ = 0;
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000010U);
+                  0x00000020U);
 }
 inline ::srpc::ErrorCode CallData::error_code() const {
   // @@protoc_insertion_point(field_get:srpc.CallData.error_code)
@@ -1505,7 +1527,7 @@ inline ::srpc::ErrorCode CallData::error_code() const {
 }
 inline void CallData::set_error_code(::srpc::ErrorCode value) {
   _internal_set_error_code(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000010U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000020U);
   // @@protoc_insertion_point(field_set:srpc.CallData.error_code)
 }
 inline ::srpc::ErrorCode CallData::_internal_error_code() const {
@@ -1515,6 +1537,56 @@ inline ::srpc::ErrorCode CallData::_internal_error_code() const {
 inline void CallData::_internal_set_error_code(::srpc::ErrorCode value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.error_code_ = value;
+}
+
+// repeated .srpc.ErrorCode error_causes = 6;
+inline int CallData::_internal_error_causes_size() const {
+  return _internal_error_causes().size();
+}
+inline int CallData::error_causes_size() const {
+  return _internal_error_causes_size();
+}
+inline void CallData::clear_error_causes() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.error_causes_.Clear();
+  ClearHasBitForRepeated(_impl_._has_bits_[0],
+                  0x00000001U);
+}
+inline ::srpc::ErrorCode CallData::error_causes(int index) const {
+  // @@protoc_insertion_point(field_get:srpc.CallData.error_causes)
+  return static_cast<::srpc::ErrorCode>(_internal_error_causes().Get(index));
+}
+inline void CallData::set_error_causes(int index, ::srpc::ErrorCode value) {
+  _internal_mutable_error_causes()->Set(index, value);
+  // @@protoc_insertion_point(field_set:srpc.CallData.error_causes)
+}
+inline void CallData::add_error_causes(::srpc::ErrorCode value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _internal_mutable_error_causes()->Add(value);
+  SetHasBitForRepeated(_impl_._has_bits_[0], 0x00000001U);
+  // @@protoc_insertion_point(field_add:srpc.CallData.error_causes)
+}
+inline const ::google::protobuf::RepeatedField<int>& CallData::error_causes() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_list:srpc.CallData.error_causes)
+  return _internal_error_causes();
+}
+inline ::google::protobuf::RepeatedField<int>* PROTOBUF_NONNULL CallData::mutable_error_causes()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBitForRepeated(_impl_._has_bits_[0], 0x00000001U);
+  // @@protoc_insertion_point(field_mutable_list:srpc.CallData.error_causes)
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _internal_mutable_error_causes();
+}
+inline const ::google::protobuf::RepeatedField<int>& CallData::_internal_error_causes()
+    const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.error_causes_;
+}
+inline ::google::protobuf::RepeatedField<int>* PROTOBUF_NONNULL
+CallData::_internal_mutable_error_causes() {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return &_impl_.error_causes_;
 }
 
 #ifdef __GNUC__

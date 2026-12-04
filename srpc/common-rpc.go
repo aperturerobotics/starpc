@@ -262,7 +262,7 @@ func (c *commonRPC) HandleCallData(pkt *CallData) error {
 		complete = true
 		if c.remoteErr == nil {
 			if code := pkt.GetErrorCode(); code != ErrorCode_ERROR_CODE_UNKNOWN {
-				c.remoteErr = NewRemoteError(code, pktErr)
+				c.remoteErr = NewRemoteError(pktErr, append([]ErrorCode{code}, pkt.GetErrorCauses()...)...)
 			} else {
 				c.remoteErr = errors.New(pktErr)
 			}

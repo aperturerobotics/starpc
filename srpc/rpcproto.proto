@@ -40,9 +40,14 @@ message CallData {
   // Error contains any error that caused the RPC to fail.
   // If set, implies complete=true.
   string error = 4;
-  // ErrorCode carries the error's identity, kept through RPC forwarding.
-  // A nonzero code implies complete=true; Error retains the diagnostic text.
+  // ErrorCode carries the error's identity, kept through RPC forwarding: the
+  // outermost one where its chain holds several. A nonzero code implies
+  // complete=true; Error retains the diagnostic text.
   ErrorCode error_code = 5;
+  // ErrorCauses are the further identities in the error's chain, in the order
+  // Go's errors.Is walks it, each once. They are set only with ErrorCode, so a
+  // receiver can match every identity the sender's chain held.
+  repeated ErrorCode error_causes = 6;
 }
 
 // ErrorCode identifies a call's error so the caller can tell it apart from
@@ -51,8 +56,9 @@ message CallData {
 // registers each in every process that produces or tests it; a receiver
 // that registers no sentinel for a code keeps the code when it forwards the
 // error. When an error's chain holds several identities, the sender sends
-// the outermost, in the order Go's errors.Is walks the chain; among several
-// at one link, the lowest code.
+// each once, in the order Go's errors.Is walks the chain and, among several at
+// one link, in ascending code order: the first as CallData.error_code and the
+// rest as CallData.error_causes.
 enum ErrorCode {
   // ERROR_CODE_UNKNOWN leaves Error as an ordinary handler diagnostic.
   ERROR_CODE_UNKNOWN = 0;

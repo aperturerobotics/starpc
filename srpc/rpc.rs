@@ -830,6 +830,7 @@ mod tests {
             complete: false,
             error: String::new(),
             error_code: 0,
+            error_causes: vec![],
         };
         rpc.handle_call_data(call_data).await.unwrap();
 
@@ -852,6 +853,7 @@ mod tests {
             complete: true,
             error: String::new(),
             error_code: 0,
+            error_causes: vec![],
         };
         rpc.handle_call_data(call_data).await.unwrap();
 
@@ -874,6 +876,7 @@ mod tests {
             complete: true,
             error: "test error".into(),
             error_code: 0,
+            error_causes: vec![],
         };
         rpc.handle_call_data(call_data).await.unwrap();
 
@@ -898,6 +901,7 @@ mod tests {
                 complete: true,
                 error: "original diagnostic".into(),
                 error_code: code as i32,
+                error_causes: vec![],
                 ..Default::default()
             })
             .await
