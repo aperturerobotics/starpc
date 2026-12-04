@@ -84,6 +84,7 @@ enum ErrorCode : int {
   ERROR_CODE_UNKNOWN = 0,
   ERROR_CODE_RESET = 1,
   ERROR_CODE_CLOSED_BEFORE_COMPLETION = 2,
+  ERROR_CODE_DEADLINE_EXCEEDED = 3,
   ErrorCode_INT_MIN_SENTINEL_DO_NOT_USE_ =
       ::std::numeric_limits<::int32_t>::min(),
   ErrorCode_INT_MAX_SENTINEL_DO_NOT_USE_ =
@@ -94,11 +95,11 @@ extern const uint32_t ErrorCode_internal_data_[];
 inline constexpr ErrorCode ErrorCode_MIN =
     static_cast<ErrorCode>(0);
 inline constexpr ErrorCode ErrorCode_MAX =
-    static_cast<ErrorCode>(2);
+    static_cast<ErrorCode>(3);
 inline bool ErrorCode_IsValid(int value) {
-  return 0 <= value && value <= 2;
+  return 0 <= value && value <= 3;
 }
-inline constexpr int ErrorCode_ARRAYSIZE = 2 + 1;
+inline constexpr int ErrorCode_ARRAYSIZE = 3 + 1;
 const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL ErrorCode_descriptor();
 template <typename T>
 const ::std::string& ErrorCode_Name(T value) {
@@ -109,7 +110,7 @@ const ::std::string& ErrorCode_Name(T value) {
 }
 template <>
 inline const ::std::string& ErrorCode_Name(ErrorCode value) {
-  return ::google::protobuf::internal::NameOfDenseEnum<ErrorCode_descriptor, 0, 2>(
+  return ::google::protobuf::internal::NameOfDenseEnum<ErrorCode_descriptor, 0, 3>(
       static_cast<int>(value));
 }
 inline bool ErrorCode_Parse(

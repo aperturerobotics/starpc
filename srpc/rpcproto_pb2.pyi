@@ -11,9 +11,11 @@ class ErrorCode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     ERROR_CODE_UNKNOWN: _ClassVar[ErrorCode]
     ERROR_CODE_RESET: _ClassVar[ErrorCode]
     ERROR_CODE_CLOSED_BEFORE_COMPLETION: _ClassVar[ErrorCode]
+    ERROR_CODE_DEADLINE_EXCEEDED: _ClassVar[ErrorCode]
 ERROR_CODE_UNKNOWN: ErrorCode
 ERROR_CODE_RESET: ErrorCode
 ERROR_CODE_CLOSED_BEFORE_COMPLETION: ErrorCode
+ERROR_CODE_DEADLINE_EXCEEDED: ErrorCode
 
 class Packet(_message.Message):
     __slots__ = ("call_start", "call_data", "call_cancel")

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { ClientRPC } from './client-rpc.js'
-import { isClosedBeforeCompletionError, TransportError } from './errors.js'
+import {
+  isClosedBeforeCompletionError,
+  RemoteRPCError,
+  TransportError,
+} from './errors.js'
 import { ErrorCode, Packet } from './rpcproto.pb.js'
 
 describe('ClientRPC', () => {
@@ -58,6 +62,48 @@ describe('ClientRPC', () => {
       )
     },
   )
+
+  it('preserves an application error code through the wire encoding', async () => {
+    const code = 1031 as ErrorCode
+    const encoded = Packet.toBinary(
+      Packet.create({
+        body: {
+          case: 'callData',
+          value: { error: 'replay waits', errorCode: code, complete: true },
+        },
+      }),
+    )
+    const call = new ClientRPC('svc', 'method')
+    await call.sink(packetSource(Packet.fromBinary(encoded)))
+
+    const read = async () => {
+      for await (const _ of call.rpcDataSource) {
+        throw new Error('unexpected payload')
+      }
+    }
+    const err = await read().catch((error: unknown) => error)
+    expect(err).toBeInstanceOf(RemoteRPCError)
+    expect((err as RemoteRPCError).code).toBe(code)
+    expect((err as RemoteRPCError).message).toBe('replay waits')
+  })
+
+  it('forwards an application code whose text is empty', async () => {
+    const code = 1031 as ErrorCode
+    const call = new ClientRPC('svc', 'method')
+    const written = new Array<Packet>()
+    const drain = (async () => {
+      for await (const packet of call.source) {
+        written.push(packet)
+      }
+    })()
+    await call.close(new RemoteRPCError('svc', 'method', '', code))
+    await drain
+
+    const last = written.at(-1)?.body
+    expect(last?.case).toBe('callData')
+    expect(last?.case === 'callData' && last.value.errorCode).toBe(code)
+    expect(last?.case === 'callData' && last.value.complete).toBe(true)
+  })
 
   it('ends a call cleanly when the remote completes it before the transport ends', async () => {
     const call = new ClientRPC('svc', 'method')

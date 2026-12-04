@@ -8,8 +8,9 @@
 // sides then send CallData. Complete ends the sender's half of the call and the
 // other half stays open, so a client can finish sending and still read the
 // response. A non-empty Error or a nonzero ErrorCode fails the call and implies
-// Complete; ErrorCode keeps a forwarded transport's reset or close before
-// completion distinguishable from a handler's error. CallCancel cancels the
+// Complete; ErrorCode keeps an error's identity, such as a forwarded
+// transport's reset or close before completion, or a sentinel an application
+// registers with RegisterErrorCode. CallCancel cancels the
 // call, and the server also sends it when its handler returns
 // context.Canceled, so cancellation keeps its identity across the wire. Data
 // after a side completed is ErrCompleted; a repeated completion is ignored.
@@ -24,8 +25,6 @@
 // format; integration/cross-language/run.bash runs 21 server and client pairs
 // across them.
 package srpc
-
-import "github.com/pkg/errors"
 
 // CloseHandler handles the stream closing with an optional error.
 type CloseHandler = func(closeErr error)
@@ -92,18 +91,12 @@ func (p *CallStart) Validate() error {
 
 // NewCallDataPacket constructs a new CallData packet.
 func NewCallDataPacket(data []byte, dataIsZero bool, complete bool, err error) *Packet {
-	// Encode transport identity independently of its diagnostic text.
+	// Encode the error's identity independently of its diagnostic text.
 	var errStr string
-	var code ErrorCode
 	if err != nil {
 		errStr = err.Error()
-		switch {
-		case errors.Is(err, ErrClosedBeforeCompletion):
-			code = ErrorCode_ERROR_CODE_CLOSED_BEFORE_COMPLETION
-		case errors.Is(err, ErrReset):
-			code = ErrorCode_ERROR_CODE_RESET
-		}
 	}
+	code := ErrorCodeOf(err)
 
 	// Build the schema-defined terminal packet.
 	return &Packet{Body: &Packet_CallData{

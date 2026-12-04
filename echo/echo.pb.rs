@@ -3,7 +3,7 @@
 /// EchoMsg is the message body for Echo.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EchoMsg {
-    #[prost(string, tag="1")]
+    #[prost(string, tag = "1")]
     pub body: ::prost::alloc::string::String,
 }
 // @@protoc_insertion_point(module)

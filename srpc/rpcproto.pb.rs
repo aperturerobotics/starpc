@@ -4,7 +4,7 @@
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Packet {
     /// Body is the packet body.
-    #[prost(oneof="packet::Body", tags="1, 2, 3")]
+    #[prost(oneof = "packet::Body", tags = "1, 2, 3")]
     pub body: ::core::option::Option<packet::Body>,
 }
 /// Nested message and enum types in `Packet`.
@@ -13,13 +13,13 @@ pub mod packet {
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Body {
         /// CallStart initiates a new call.
-        #[prost(message, tag="1")]
+        #[prost(message, tag = "1")]
         CallStart(super::CallStart),
         /// CallData is a message in a streaming RPC sequence.
-        #[prost(message, tag="2")]
+        #[prost(message, tag = "2")]
         CallData(super::CallData),
         /// CallCancel cancels the call.
-        #[prost(bool, tag="3")]
+        #[prost(bool, tag = "3")]
         CallCancel(bool),
     }
 }
@@ -28,42 +28,49 @@ pub mod packet {
 pub struct CallStart {
     /// RpcService is the service to contact.
     /// Must be set.
-    #[prost(string, tag="1")]
+    #[prost(string, tag = "1")]
     pub rpc_service: ::prost::alloc::string::String,
     /// RpcMethod is the RPC method to call.
     /// Must be set.
-    #[prost(string, tag="2")]
+    #[prost(string, tag = "2")]
     pub rpc_method: ::prost::alloc::string::String,
     /// Data contains the request or the first message in the stream.
     /// Optional if streaming.
-    #[prost(bytes="vec", tag="3")]
+    #[prost(bytes = "vec", tag = "3")]
     pub data: ::prost::alloc::vec::Vec<u8>,
     /// DataIsZero indicates Data is set with an empty message.
-    #[prost(bool, tag="4")]
+    #[prost(bool, tag = "4")]
     pub data_is_zero: bool,
 }
 /// CallData contains a message in a streaming RPC sequence.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CallData {
     /// Data contains the packet in the sequence.
-    #[prost(bytes="vec", tag="1")]
+    #[prost(bytes = "vec", tag = "1")]
     pub data: ::prost::alloc::vec::Vec<u8>,
     /// DataIsZero indicates Data is set with an empty message.
-    #[prost(bool, tag="2")]
+    #[prost(bool, tag = "2")]
     pub data_is_zero: bool,
     /// Complete indicates the RPC call is completed.
-    #[prost(bool, tag="3")]
+    #[prost(bool, tag = "3")]
     pub complete: bool,
     /// Error contains any error that caused the RPC to fail.
     /// If set, implies complete=true.
-    #[prost(string, tag="4")]
+    #[prost(string, tag = "4")]
     pub error: ::prost::alloc::string::String,
-    /// ErrorCode preserves transport failures through RPC forwarding.
+    /// ErrorCode carries the error's identity, kept through RPC forwarding.
     /// A nonzero code implies complete=true; Error retains the diagnostic text.
-    #[prost(enumeration="ErrorCode", tag="5")]
+    #[prost(enumeration = "ErrorCode", tag = "5")]
     pub error_code: i32,
 }
-/// ErrorCode classifies failures that callers must distinguish from handler errors.
+/// ErrorCode identifies a call's error so the caller can tell it apart from
+/// other errors without matching its text. Codes below 1024 belong to starpc.
+/// An application assigns codes from 1024 up to its own sentinel errors and
+/// registers each in every process that produces or tests it; a receiver
+/// that registers no sentinel for a code keeps the code when it forwards the
+/// error. When an error's chain holds several identities, the sender sends
+/// the outermost, in the order Go's errors.Is walks the chain; among several
+/// at one link, the lowest code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum ErrorCode {
@@ -73,6 +80,9 @@ pub enum ErrorCode {
     Reset = 1,
     /// ERROR_CODE_CLOSED_BEFORE_COMPLETION reports a transport closed without a verdict.
     ClosedBeforeCompletion = 2,
+    /// ERROR_CODE_DEADLINE_EXCEEDED reports that the remote end's deadline
+    /// passed. A canceled handler sends CallCancel instead of an error.
+    DeadlineExceeded = 3,
 }
 impl ErrorCode {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -84,6 +94,7 @@ impl ErrorCode {
             Self::Unknown => "ERROR_CODE_UNKNOWN",
             Self::Reset => "ERROR_CODE_RESET",
             Self::ClosedBeforeCompletion => "ERROR_CODE_CLOSED_BEFORE_COMPLETION",
+            Self::DeadlineExceeded => "ERROR_CODE_DEADLINE_EXCEEDED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -92,6 +103,7 @@ impl ErrorCode {
             "ERROR_CODE_UNKNOWN" => Some(Self::Unknown),
             "ERROR_CODE_RESET" => Some(Self::Reset),
             "ERROR_CODE_CLOSED_BEFORE_COMPLETION" => Some(Self::ClosedBeforeCompletion),
+            "ERROR_CODE_DEADLINE_EXCEEDED" => Some(Self::DeadlineExceeded),
             _ => None,
         }
     }

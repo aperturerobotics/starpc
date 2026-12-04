@@ -7,7 +7,14 @@ import type { MessageType } from '@aptre/protobuf-es-lite/message'
 import { createMessageType } from '@aptre/protobuf-es-lite/message'
 
 /**
- * ErrorCode classifies failures that callers must distinguish from handler errors.
+ * ErrorCode identifies a call's error so the caller can tell it apart from
+ * other errors without matching its text. Codes below 1024 belong to starpc.
+ * An application assigns codes from 1024 up to its own sentinel errors and
+ * registers each in every process that produces or tests it; a receiver
+ * that registers no sentinel for a code keeps the code when it forwards the
+ * error. When an error's chain holds several identities, the sender sends
+ * the outermost, in the order Go's errors.Is walks the chain; among several
+ * at one link, the lowest code.
  *
  * @generated from enum srpc.ErrorCode
  */
@@ -26,12 +33,19 @@ export enum ErrorCode {
    * ERROR_CODE_CLOSED_BEFORE_COMPLETION reports a transport closed without a verdict.
    */
   CLOSED_BEFORE_COMPLETION = 2,
+
+  /**
+   * ERROR_CODE_DEADLINE_EXCEEDED reports that the remote end's deadline
+   * passed. A canceled handler sends CallCancel instead of an error.
+   */
+  DEADLINE_EXCEEDED = 3,
 }
 
 export const ErrorCode_Enum = /* @__PURE__ */ createEnumType('srpc.ErrorCode', [
   [0, 'ERROR_CODE_UNKNOWN'],
   [1, 'ERROR_CODE_RESET'],
   [2, 'ERROR_CODE_CLOSED_BEFORE_COMPLETION'],
+  [3, 'ERROR_CODE_DEADLINE_EXCEEDED'],
 ])
 
 /**
@@ -118,7 +132,7 @@ export interface CallData {
    */
   error?: string
   /**
-   * ErrorCode preserves transport failures through RPC forwarding.
+   * ErrorCode carries the error's identity, kept through RPC forwarding.
    * A nonzero code implies complete=true; Error retains the diagnostic text.
    */
   errorCode?: ErrorCode

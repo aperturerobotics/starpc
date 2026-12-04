@@ -1,7 +1,7 @@
 {
   "version": 2,
-  "protocFlagsHash": "419e57c4cdf58ca47e6bcf6a36700269735ecb032384094ba204ee76728161c4",
-  "toolVersions": "protoc=embedded,protobuf-go-lite=v0.16.0,starpc=v0.49.21,protobuf-es-lite=bun run gen",
+  "protocFlagsHash": "3c36bf7cf65349ecbd64cd7c442bb8a88215544afe7e3990b5a0943f2343aa37",
+  "toolVersions": "protoc=embedded,protobuf-go-lite=v0.19.1-0.20261018054529-f60c4d2691ea,starpc=v0.52.3,protobuf-es-lite=bun run gen,uv.lock=27e81679dd43a81bd5e1ee24d23904126150a9ba6388469f9c81385f15852db9",
   "packages": {
     "github.com/aperturerobotics/starpc/echo": {
       "hash": "0fb45dbcc9f340c138490318022c26cdb3ded99e50ce07827bfc81d7be6c25d0",
@@ -53,7 +53,7 @@
       "protoFiles": ["rpcstream/rpcstream.proto"]
     },
     "github.com/aperturerobotics/starpc/srpc": {
-      "hash": "1e1e3717c052ad0bb93853002f4ba7f7d3399c51abf7bea804d7d19328d22593",
+      "hash": "19a6fcdbd15fa3af69c5e1468c364ca34619b12c2b63b851736b5bb130e2edb0",
       "generatedFiles": [
         "srpc/rpcproto.pb.cc",
         "srpc/rpcproto.pb.go",

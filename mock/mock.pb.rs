@@ -3,7 +3,7 @@
 /// MockMsg is the mock message body.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct MockMsg {
-    #[prost(string, tag="1")]
+    #[prost(string, tag = "1")]
     pub body: ::prost::alloc::string::String,
 }
 // @@protoc_insertion_point(module)

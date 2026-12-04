@@ -11,9 +11,9 @@ import {
 } from './rpcproto.pb.js'
 import {
   ERR_RPC_ABORT,
+  errorCodeOf,
   RemoteRPCError,
   TransportError,
-  isClosedBeforeCompletionError,
 } from './errors.js'
 
 const maxBufferedOutgoingPackets = 1
@@ -234,8 +234,13 @@ export class CommonRPC {
     const remoteError =
       code === ErrorCode.RESET || code === ErrorCode.CLOSED_BEFORE_COMPLETION
         ? new TransportError(code, packet.error ?? '')
-        : packet.error
-          ? new RemoteRPCError(this.service, this.method, packet.error)
+        : packet.error || code !== ErrorCode.UNKNOWN
+          ? new RemoteRPCError(
+              this.service,
+              this.method,
+              packet.error ?? '',
+              code,
+            )
           : undefined
     if (remoteError) {
       this.remoteError ??= remoteError
@@ -263,13 +268,10 @@ export class CommonRPC {
     }
     this.invocationController.abort()
     // note: this does nothing if _source is already ended.
-    if (err && err.message) {
-      const code =
-        err instanceof TransportError
-          ? err.code
-          : isClosedBeforeCompletionError(err)
-            ? ErrorCode.CLOSED_BEFORE_COMPLETION
-            : ErrorCode.UNKNOWN
+    // A code with empty text still fails the call: without it, complete
+    // alone would read as success.
+    const code = err ? errorCodeOf(err) : ErrorCode.UNKNOWN
+    if (err && (err.message || code !== ErrorCode.UNKNOWN)) {
       await this.writeCallDataPacket(
         undefined,
         true,

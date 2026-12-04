@@ -255,18 +255,15 @@ func (c *commonRPC) HandleCallData(pkt *CallData) error {
 		c.dataQueue = append(c.dataQueue, data)
 	}
 
-	// Restore transport causes independently of their original diagnostic.
+	// Restore the error's identity independently of its original diagnostic.
 	pktErr := pkt.GetError()
 	complete := pkt.GetComplete()
 	if len(pktErr) != 0 || pkt.GetErrorCode() != ErrorCode_ERROR_CODE_UNKNOWN {
 		complete = true
 		if c.remoteErr == nil {
-			switch pkt.GetErrorCode() {
-			case ErrorCode_ERROR_CODE_RESET:
-				c.remoteErr = NewTransportError(pkt.GetErrorCode(), pktErr)
-			case ErrorCode_ERROR_CODE_CLOSED_BEFORE_COMPLETION:
-				c.remoteErr = NewTransportError(pkt.GetErrorCode(), pktErr)
-			default:
+			if code := pkt.GetErrorCode(); code != ErrorCode_ERROR_CODE_UNKNOWN {
+				c.remoteErr = NewRemoteError(code, pktErr)
+			} else {
 				c.remoteErr = errors.New(pktErr)
 			}
 		}

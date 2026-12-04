@@ -182,16 +182,17 @@ const char descriptor_table_protodef_github_2ecom_2faperturerobotics_2fstarpc_2f
     "a\030\003 \001(\014\022\024\n\014data_is_zero\030\004 \001(\010\"t\n\010CallDat"
     "a\022\014\n\004data\030\001 \001(\014\022\024\n\014data_is_zero\030\002 \001(\010\022\020\n"
     "\010complete\030\003 \001(\010\022\r\n\005error\030\004 \001(\t\022#\n\nerror_"
-    "code\030\005 \001(\0162\017.srpc.ErrorCode*b\n\tErrorCode"
-    "\022\026\n\022ERROR_CODE_UNKNOWN\020\000\022\024\n\020ERROR_CODE_R"
-    "ESET\020\001\022\'\n#ERROR_CODE_CLOSED_BEFORE_COMPL"
-    "ETION\020\002b\006proto3"
+    "code\030\005 \001(\0162\017.srpc.ErrorCode*\204\001\n\tErrorCod"
+    "e\022\026\n\022ERROR_CODE_UNKNOWN\020\000\022\024\n\020ERROR_CODE_"
+    "RESET\020\001\022\'\n#ERROR_CODE_CLOSED_BEFORE_COMP"
+    "LETION\020\002\022 \n\034ERROR_CODE_DEADLINE_EXCEEDED"
+    "\020\003b\006proto3"
 };
 static ::absl::once_flag descriptor_table_github_2ecom_2faperturerobotics_2fstarpc_2fsrpc_2frpcproto_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_github_2ecom_2faperturerobotics_2fstarpc_2fsrpc_2frpcproto_2eproto = {
     false,
     false,
-    495,
+    530,
     descriptor_table_protodef_github_2ecom_2faperturerobotics_2fstarpc_2fsrpc_2frpcproto_2eproto,
     "github.com/aperturerobotics/starpc/srpc/rpcproto.proto",
     &descriptor_table_github_2ecom_2faperturerobotics_2fstarpc_2fsrpc_2frpcproto_2eproto_once,
@@ -210,7 +211,7 @@ const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL ErrorCode_descriptor(
   return file_level_enum_descriptors_github_2ecom_2faperturerobotics_2fstarpc_2fsrpc_2frpcproto_2eproto[0];
 }
 PROTOBUF_CONSTINIT const uint32_t ErrorCode_internal_data_[] = {
-    196608u, 0u, };
+    262144u, 0u, };
 // ===================================================================
 
 class Packet::_Internal {

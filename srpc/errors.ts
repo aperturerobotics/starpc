@@ -61,14 +61,51 @@ export class RemoteRPCError extends Error {
   public readonly rpcService: string
   public readonly rpcMethod: string
   public readonly rpcError: string
+  /**
+   * code identifies the error across the RPC boundary. Codes at or above
+   * 1024 belong to the application that registered them; close() forwards
+   * the code unchanged.
+   */
+  public readonly code: ErrorCode
 
-  constructor(rpcService: string, rpcMethod: string, rpcError: string) {
+  constructor(
+    rpcService: string,
+    rpcMethod: string,
+    rpcError: string,
+    code: ErrorCode = ErrorCode.UNKNOWN,
+  ) {
     super(rpcError)
     this.name = 'RemoteRPCError'
     this.rpcService = rpcService
     this.rpcMethod = rpcMethod
     this.rpcError = rpcError
+    this.code = code
   }
+}
+
+// errorCodeOf returns the code that identifies err on the wire: the code of
+// the outermost TransportError or RemoteRPCError on its cause chain, or
+// CLOSED_BEFORE_COMPLETION for that error's message, or UNKNOWN. It matches
+// the classes by name, so an error from another bundled copy of starpc keeps
+// its code.
+export function errorCodeOf(err: unknown): ErrorCode {
+  for (let at = err, depth = 0; at && depth < 32; depth++) {
+    if (typeof at !== 'object') {
+      break
+    }
+    const e = at as { name?: unknown; code?: unknown; cause?: unknown }
+    if (
+      (e.name === 'TransportError' || e.name === 'RemoteRPCError') &&
+      typeof e.code === 'number'
+    ) {
+      return e.code as ErrorCode
+    }
+    if (isClosedBeforeCompletionError(at)) {
+      return ErrorCode.CLOSED_BEFORE_COMPLETION
+    }
+    at = e.cause
+  }
+  return ErrorCode.UNKNOWN
 }
 
 // castToError casts an object to an Error.

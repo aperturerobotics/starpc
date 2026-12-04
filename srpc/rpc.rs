@@ -319,7 +319,11 @@ impl CommonRpc {
                 match ErrorCode::try_from(call_data.error_code).unwrap_or(ErrorCode::Unknown) {
                     ErrorCode::Reset => RpcEnd::Reset,
                     ErrorCode::ClosedBeforeCompletion => RpcEnd::ClosedBeforeCompletion,
-                    ErrorCode::Unknown => RpcEnd::Remote(call_data.error),
+                    // Other identities, including application codes this
+                    // peer does not know, keep only the remote diagnostic.
+                    ErrorCode::DeadlineExceeded | ErrorCode::Unknown => {
+                        RpcEnd::Remote(call_data.error)
+                    }
                 },
             );
         } else if call_data.complete {
@@ -904,7 +908,7 @@ mod tests {
                 ErrorCode::ClosedBeforeCompletion => {
                     assert!(matches!(err, Error::ClosedBeforeCompletion))
                 }
-                ErrorCode::Unknown => unreachable!(),
+                ErrorCode::DeadlineExceeded | ErrorCode::Unknown => unreachable!(),
             }
         }
     }

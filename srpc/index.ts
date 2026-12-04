@@ -6,6 +6,8 @@ export {
   ERR_STREAM_IDLE,
   isStreamIdleError,
   castToError,
+  errorCodeOf,
+  RemoteRPCError,
   TransportError,
 } from './errors.js'
 export { Client } from './client.js'
