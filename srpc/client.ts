@@ -5,9 +5,29 @@ import { ERR_RPC_ABORT } from './errors.js'
 import type { ProtoRpc } from './proto-rpc.js'
 import type { OpenStreamFunc } from './stream.js'
 import { ClientRPC } from './client-rpc.js'
-import { writeToPushable } from './pushable.js'
 import { decodePacketSource, encodePacketSource } from './packet.js'
 import { OpenStreamCtr } from './open-stream-ctr.js'
+
+// linkAbortSignal creates a child AbortController canceled when parent aborts.
+function linkAbortSignal(parent?: AbortSignal): {
+  controller: AbortController
+  cleanup: () => void
+} {
+  const controller = new AbortController()
+  if (!parent) {
+    return { controller, cleanup: () => undefined }
+  }
+  if (parent.aborted) {
+    controller.abort(parent.reason)
+    return { controller, cleanup: () => undefined }
+  }
+  const onParentAbort = () => controller.abort(parent.reason)
+  parent.addEventListener('abort', onParentAbort, { once: true })
+  return {
+    controller,
+    cleanup: () => parent.removeEventListener('abort', onParentAbort),
+  }
+}
 
 // Client implements the ts-proto Rpc interface with the drpcproto protocol.
 export class Client implements ProtoRpc {
@@ -31,13 +51,18 @@ export class Client implements ProtoRpc {
     abortSignal?: AbortSignal,
   ): Promise<Uint8Array> {
     const call = await this.startRpc(service, method, data, abortSignal)
-    for await (const data of call.rpcDataSource) {
-      call.close()
-      return data
+    try {
+      for await (const response of call.rpcDataSource) {
+        await call.close()
+        return response
+      }
+      const err = new Error('empty response')
+      await call.close(err)
+      throw err
+    } catch (err) {
+      await call.close()
+      throw err
     }
-    const err = new Error('empty response')
-    call.close(err)
-    throw err
   }
 
   // clientStreamingRequest starts a client side streaming request.
@@ -49,13 +74,18 @@ export class Client implements ProtoRpc {
   ): Promise<Uint8Array> {
     const call = await this.startRpc(service, method, null, abortSignal)
     call.writeCallDataFromSource(data).catch((err) => call.close(err))
-    for await (const data of call.rpcDataSource) {
-      call.close()
-      return data
+    try {
+      for await (const response of call.rpcDataSource) {
+        await call.close()
+        return response
+      }
+      const err = new Error('empty response')
+      await call.close(err)
+      throw err
+    } catch (err) {
+      await call.close()
+      throw err
     }
-    const err = new Error('empty response')
-    call.close(err)
-    throw err
   }
 
   // serverStreamingRequest starts a server-side streaming request.
@@ -65,10 +95,37 @@ export class Client implements ProtoRpc {
     data: Uint8Array,
     abortSignal?: AbortSignal,
   ): AsyncIterable<Uint8Array> {
-    const serverData: Pushable<Uint8Array> = pushable({ objectMode: true })
-    this.startRpc(service, method, data, abortSignal)
-      .then(async (call) => writeToPushable(call.rpcDataSource, serverData))
-      .catch((err) => serverData.end(err))
+    const { controller, cleanup } = linkAbortSignal(abortSignal)
+    let finished = false
+    const serverData: Pushable<Uint8Array> = pushable({
+      objectMode: true,
+      onEnd: () => {
+        if (!finished) {
+          controller.abort()
+        }
+        cleanup()
+      },
+    })
+    void this.startRpc(service, method, data, controller.signal)
+      .then(async (call) => {
+        try {
+          for await (const message of call.rpcDataSource) {
+            serverData.push(message)
+          }
+          finished = true
+          serverData.end()
+          await call.close()
+        } catch (err) {
+          finished = true
+          serverData.end(err as Error)
+          await call.close()
+        }
+      })
+      .catch((err) => {
+        finished = true
+        serverData.end(err)
+      })
+      .finally(cleanup)
     return serverData
   }
 
@@ -79,25 +136,43 @@ export class Client implements ProtoRpc {
     data: AsyncIterable<Uint8Array>,
     abortSignal?: AbortSignal,
   ): AsyncIterable<Uint8Array> {
-    const serverData: Pushable<Uint8Array> = pushable({ objectMode: true })
-    this.startRpc(service, method, null, abortSignal)
-      .then(async (call) => {
-        const handleErr = (err: Error) => {
-          serverData.end(err)
-          call.close(err)
+    const { controller, cleanup } = linkAbortSignal(abortSignal)
+    let finished = false
+    const serverData: Pushable<Uint8Array> = pushable({
+      objectMode: true,
+      onEnd: () => {
+        if (!finished) {
+          controller.abort()
         }
-        call.writeCallDataFromSource(data).catch(handleErr)
+        cleanup()
+      },
+    })
+    void this.startRpc(service, method, null, controller.signal)
+      .then(async (call) => {
+        const handleWriteErr = (err: Error) => {
+          finished = true
+          serverData.end(err)
+          void call.close(err)
+        }
+        call.writeCallDataFromSource(data).catch(handleWriteErr)
         try {
           for await (const message of call.rpcDataSource) {
             serverData.push(message)
           }
+          finished = true
           serverData.end()
-          call.close()
+          await call.close()
         } catch (err) {
-          handleErr(err as Error)
+          finished = true
+          serverData.end(err as Error)
+          await call.close()
         }
       })
-      .catch((err) => serverData.end(err))
+      .catch((err) => {
+        finished = true
+        serverData.end(err)
+      })
+      .finally(cleanup)
     return serverData
   }
 
@@ -114,7 +189,14 @@ export class Client implements ProtoRpc {
       throw new Error(ERR_RPC_ABORT)
     }
     const openStreamFn = await this.openStreamCtr.wait()
+    if (abortSignal?.aborted) {
+      throw new Error(ERR_RPC_ABORT)
+    }
     const stream = await openStreamFn()
+    if (abortSignal?.aborted) {
+      stream.abort(new Error(ERR_RPC_ABORT))
+      throw new Error(ERR_RPC_ABORT)
+    }
     const call = new ClientRPC(rpcService, rpcMethod)
     const onAbort = () => {
       if (call.isClosed) return
@@ -143,7 +225,14 @@ export class Client implements ProtoRpc {
       .finally(() => {
         abortSignal?.removeEventListener('abort', onAbort)
       })
-    await call.writeCallStart(data ?? undefined)
+    try {
+      await call.writeCallStart(data ?? undefined)
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err))
+      stream.abort(error)
+      await call.close(error)
+      throw err
+    }
     return call
   }
 }
