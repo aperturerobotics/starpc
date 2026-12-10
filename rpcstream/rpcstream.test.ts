@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { pushable } from 'it-pushable'
 
-import { RpcStream } from './rpcstream.js'
+import { openRpcStream, RpcStream } from './rpcstream.js'
 import type { RpcStreamPacket } from './rpcstream.pb.js'
 
 describe('RpcStream lifecycle', () => {
@@ -116,5 +116,37 @@ describe('RpcStream lifecycle', () => {
     stream.abort(new Error('stopped'))
 
     expect(returned).toHaveBeenCalledOnce()
+  })
+
+  it('aborts the outer RPC caller signal when openRpcStream aborts or waitAck fails', async () => {
+    let seenSignal: AbortSignal | undefined
+    const rx = pushable<RpcStreamPacket>({ objectMode: true })
+    const stream = await openRpcStream(
+      'comp-1',
+      (_tx, signal) => {
+        seenSignal = signal
+        return rx
+      },
+      false,
+    )
+
+    expect(seenSignal?.aborted).toBe(false)
+    stream.abort(new Error('dropped'))
+    expect(seenSignal?.aborted).toBe(true)
+
+    let ackSignal: AbortSignal | undefined
+    const failedRx = pushable<RpcStreamPacket>({ objectMode: true })
+    failedRx.push({ body: { case: 'ack', value: { error: 'denied' } } })
+    await expect(
+      openRpcStream(
+        'comp-2',
+        (_tx, signal) => {
+          ackSignal = signal
+          return failedRx
+        },
+        true,
+      ),
+    ).rejects.toThrow('rpcstream: remote: denied')
+    expect(ackSignal?.aborted).toBe(true)
   })
 })

@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { pushable } from 'it-pushable'
 
+import { Client } from './client.js'
 import { ClientRPC } from './client-rpc.js'
+import type { PacketStream } from './stream.js'
 import {
   errorCodesOf,
   isClosedBeforeCompletionError,
@@ -160,6 +163,156 @@ describe('ClientRPC', () => {
 
     expect(received).toEqual([1])
     expect(call.isClosed).toBe(false)
+  })
+})
+
+describe('Client stream lifecycle', () => {
+  // retainedPacketStream mimics a server (such as HandleResourceRpc) that keeps
+  // the outer transport open after sending CallData{complete:true} until the
+  // client closes its write side or aborts.
+  function retainedPacketStream(responses: Packet[]): {
+    stream: PacketStream
+    closed: Promise<void>
+    aborted: ReturnType<typeof vi.fn>
+  } {
+    const incoming = pushable<Uint8Array>({ objectMode: true })
+    let resolveClosed!: () => void
+    const closed = new Promise<void>((resolve) => {
+      resolveClosed = resolve
+    })
+    const aborted = vi.fn(() => {
+      incoming.end()
+      resolveClosed()
+    })
+    let responded = false
+    const stream: PacketStream = {
+      source: incoming,
+      sink: async (source) => {
+        for await (const _ of source) {
+          if (!responded) {
+            responded = true
+            for (const pkt of responses) {
+              incoming.push(Packet.toBinary(pkt))
+            }
+          }
+        }
+        incoming.end()
+        resolveClosed()
+      },
+      close: async () => {
+        incoming.end()
+        resolveClosed()
+      },
+      abort: aborted,
+    }
+    return { stream, closed, aborted }
+  }
+
+  it('closes the stream after serverStreamingRequest completes on a retained transport', async () => {
+    const { stream, closed } = retainedPacketStream([
+      callDataPacket(new Uint8Array([7])),
+      callDataPacket(undefined, true),
+    ])
+    const client = new Client(async () => stream)
+
+    const received: number[] = []
+    for await (const msg of client.serverStreamingRequest(
+      'svc',
+      'stream',
+      new Uint8Array([1]),
+    )) {
+      received.push(msg[0])
+    }
+
+    expect(received).toEqual([7])
+    await closed
+  })
+
+  it('closes the stream after request fails with a remote error on a retained transport', async () => {
+    const { stream, closed } = retainedPacketStream([
+      Packet.create({
+        body: {
+          case: 'callData',
+          value: { error: 'boom', complete: true },
+        },
+      }),
+    ])
+    const client = new Client(async () => stream)
+
+    await expect(
+      client.request('svc', 'unary', new Uint8Array([1])),
+    ).rejects.toThrow('boom')
+    await closed
+  })
+
+  it('aborts the stream when a serverStreamingRequest consumer breaks early', async () => {
+    const { stream, closed, aborted } = retainedPacketStream([
+      callDataPacket(new Uint8Array([1])),
+      callDataPacket(new Uint8Array([2])),
+    ])
+    const client = new Client(async () => stream)
+
+    for await (const msg of client.serverStreamingRequest(
+      'svc',
+      'stream',
+      new Uint8Array([1]),
+    )) {
+      expect(msg[0]).toBe(1)
+      break
+    }
+
+    await closed
+    expect(aborted).toHaveBeenCalled()
+  })
+
+  it('aborts the stream when a bidirectionalStreamingRequest consumer breaks early', async () => {
+    const { stream, closed, aborted } = retainedPacketStream([
+      callDataPacket(new Uint8Array([5])),
+    ])
+    const client = new Client(async () => stream)
+    const tx = pushable<Uint8Array>({ objectMode: true })
+    tx.push(new Uint8Array([1]))
+
+    for await (const msg of client.bidirectionalStreamingRequest(
+      'svc',
+      'bidi',
+      tx,
+    )) {
+      expect(msg[0]).toBe(5)
+      break
+    }
+
+    await closed
+    expect(aborted).toHaveBeenCalled()
+  })
+
+  it('aborts a stream if abortSignal fires while openStream is pending', async () => {
+    const { stream, aborted } = retainedPacketStream([])
+    let resolveOpen!: (s: PacketStream) => void
+    let markStarted!: () => void
+    const openStarted = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    const client = new Client(
+      () =>
+        new Promise<PacketStream>((resolve) => {
+          resolveOpen = resolve
+          markStarted()
+        }),
+    )
+    const controller = new AbortController()
+    const pending = client.request(
+      'svc',
+      'unary',
+      new Uint8Array([1]),
+      controller.signal,
+    )
+    await openStarted
+    controller.abort()
+    resolveOpen(stream)
+
+    await expect(pending).rejects.toThrow('ERR_RPC_ABORT')
+    expect(aborted).toHaveBeenCalledOnce()
   })
 })
 

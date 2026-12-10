@@ -18,6 +18,7 @@ import {
 // RpcStreamCaller is the RPC client function to start a RpcStream.
 export type RpcStreamCaller = (
   request: MessageStream<RpcStreamPacket>,
+  abortSignal?: AbortSignal,
 ) => MessageStream<RpcStreamPacket>
 
 // openRpcStream attempts to open a stream over a RPC call.
@@ -27,10 +28,11 @@ export async function openRpcStream(
   caller: RpcStreamCaller,
   waitAck?: boolean,
 ): Promise<PacketStream> {
+  const abortController = new AbortController()
   const packetTx = pushable<RpcStreamPacket>({
     objectMode: true,
   })
-  const packetRx = caller(packetTx)
+  const packetRx = caller(packetTx, abortController.signal)
 
   // write the component id
   packetTx.push({
@@ -45,24 +47,36 @@ export async function openRpcStream(
 
   // wait for ack, if set.
   if (waitAck) {
-    const ackPacketIt = await packetIt.next()
-    if (ackPacketIt.done) {
-      throw new Error(`rpcstream: closed before ack packet`)
-    }
-    const ackPacket = ackPacketIt.value
-    const ackBody = ackPacket?.body
-    if (!ackBody || ackBody.case !== 'ack') {
-      const msgType = ackBody?.case || 'none'
-      throw new Error(`rpcstream: expected ack packet but got ${msgType}`)
-    }
-    const errStr = ackBody.value?.error
-    if (errStr) {
-      throw new Error(`rpcstream: remote: ${errStr}`)
+    try {
+      const ackPacketIt = await packetIt.next()
+      if (ackPacketIt.done) {
+        throw new Error(`rpcstream: closed before ack packet`)
+      }
+      const ackPacket = ackPacketIt.value
+      const ackBody = ackPacket?.body
+      if (!ackBody || ackBody.case !== 'ack') {
+        const msgType = ackBody?.case || 'none'
+        throw new Error(`rpcstream: expected ack packet but got ${msgType}`)
+      }
+      const errStr = ackBody.value?.error
+      if (errStr) {
+        throw new Error(`rpcstream: remote: ${errStr}`)
+      }
+    } catch (err) {
+      packetTx.end()
+      abortController.abort()
+      closeIterator(packetIt)
+      throw err
     }
   }
 
   // build & return the data stream
-  return new RpcStream(packetTx, packetIt, () => closeIterator(packetIt))
+  return new RpcStream(packetTx, packetIt, (err?: Error) => {
+    closeIterator(packetIt)
+    if (err) {
+      abortController.abort()
+    }
+  })
 }
 
 // buildRpcStreamOpenStream builds a OpenStream func with a RpcStream.
@@ -149,8 +163,12 @@ export async function* handleRpcStream(
     .then(() => packetTx.end())
 
   // process packets
-  for await (const packet of packetTx) {
-    yield* [packet]
+  try {
+    for await (const packet of packetTx) {
+      yield* [packet]
+    }
+  } finally {
+    await rpcStream.close()
   }
 }
 
@@ -171,14 +189,14 @@ export class RpcStream implements PacketStream {
   }
 
   private readonly _termination = new TerminationGate()
-  private readonly _cancelRpc: () => void
+  private readonly _cancelRpc: (err?: Error) => void
 
   // packetTx writes packets to the remote.
   // packetRx receives packets from the remote.
   constructor(
     packetTx: Pushable<Message<RpcStreamPacket>>,
     packetRx: AsyncIterator<Message<RpcStreamPacket>>,
-    cancelRpc: () => void = () => closeIterator(packetRx),
+    cancelRpc: (err?: Error) => void = () => closeIterator(packetRx),
   ) {
     this._packetTx = packetTx
     this._packetRx = packetRx
@@ -199,7 +217,7 @@ export class RpcStream implements PacketStream {
   public abort(err: Error): void {
     if (this._termination.terminate(err)) {
       this._packetTx.end(err)
-      this._cancelRpc()
+      this._cancelRpc(err)
     }
   }
 
