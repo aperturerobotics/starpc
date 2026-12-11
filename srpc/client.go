@@ -53,6 +53,7 @@ func (c *client) ExecCall(ctx context.Context, service, method string, in, out M
 	}
 
 	if err := clientRPC.Start(writer, true, firstMsg); err != nil {
+		_ = writer.Close()
 		return err
 	}
 
@@ -83,17 +84,17 @@ func (c *client) NewStream(ctx context.Context, service, method string, firstMsg
 	clientRPC := NewClientRPC(ctx, service, method)
 	writer, err := c.openStream(ctx, clientRPC.HandlePacketData, clientRPC.HandleStreamClose)
 	if err != nil {
+		clientRPC.Close()
 		return nil, err
 	}
 
 	if err := clientRPC.Start(writer, firstMsg != nil, firstMsgData); err != nil {
+		clientRPC.Close()
+		_ = writer.Close()
 		return nil, err
 	}
 
-	return NewMsgStream(ctx, clientRPC, func() {
-		clientRPC.cancelContext()
-		_ = writer.Close()
-	}), nil
+	return NewMsgStream(ctx, clientRPC, clientRPC.Close), nil
 }
 
 // _ is a type assertion

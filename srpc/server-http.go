@@ -51,6 +51,7 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusInternalError, err.Error())
 		return
 	}
+	defer wsConn.Close()
 
 	// handle incoming streams
 	for {

@@ -165,6 +165,10 @@ async def _open_rpc_stream(
             except BaseException:
                 await peer.aclose()
                 raise
+            finally:
+                if isinstance(responses, AsyncGenerator):
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await responses.aclose()
 
         response_task = asyncio.create_task(copy_responses())
         return _ClientStream(stream, peer, response_task)

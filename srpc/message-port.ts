@@ -21,6 +21,8 @@ export class MessagePortDuplex<
   public sink: (source: Source<T>) => Promise<void>
   // source is the source for outgoing messages.
   public source: AsyncGenerator<T>
+  // closed guards close() so repeat teardowns do not post duplicate nulls.
+  private closed = false
 
   constructor(port: MessagePort) {
     this.port = port
@@ -30,7 +32,15 @@ export class MessagePortDuplex<
 
   // close closes the message port.
   public close() {
-    this.port.postMessage(null)
+    if (this.closed) {
+      return
+    }
+    this.closed = true
+    try {
+      this.port.postMessage(null)
+    } catch {
+      // Ignore postMessage failures when the port is already closed.
+    }
     this.port.close()
   }
 

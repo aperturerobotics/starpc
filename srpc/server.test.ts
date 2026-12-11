@@ -18,6 +18,7 @@ import {
   type ServerContext,
 } from '../srpc/index.js'
 import {
+  EchoerClient,
   EchoerDefinition,
   EchoerServer,
   EchoerServiceName,
@@ -406,6 +407,51 @@ describe('srpc server', () => {
     expect((passive as any).idleWatchdog).toBeUndefined()
     expect((passive as any).keepAlive).toBeUndefined()
     expect(port2.onmessage).toBe(null)
+  })
+
+  it('delivers handler errors from createInvokeFn and finalizes canceled stream iterators', async () => {
+    const iteratorClosed = vi.fn()
+    const mux = createMux()
+    mux.register(
+      createHandler(EchoerDefinition, {
+        Echo: async () => {
+          throw new Error('handler exploded')
+        },
+        EchoServerStream: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: () => new Promise(() => {}),
+            return: async () => {
+              iteratorClosed()
+              return { done: true as const, value: undefined }
+            },
+          }),
+        }),
+      }),
+    )
+    const server = new Server(mux.lookupMethod)
+    const serverConn = new StreamConn(server, { direction: 'inbound' })
+    const clientConn = new StreamConn(undefined, { direction: 'outbound' })
+    void pipe(clientConn, serverConn, clientConn)
+
+    try {
+      const echoClient = new EchoerClient(clientConn.buildClient())
+      await expect(echoClient.Echo({ body: 'hi' })).rejects.toThrow(
+        'handler exploded',
+      )
+
+      const abortController = new AbortController()
+      const iter = echoClient
+        .EchoServerStream({ body: 'hi' }, abortController.signal)
+        [Symbol.asyncIterator]()
+      const pending = iter.next()
+      await new Promise((r) => setTimeout(r, 20))
+      abortController.abort()
+      await expect(pending).rejects.toThrow()
+      await vi.waitFor(() => expect(iteratorClosed).toHaveBeenCalledOnce())
+    } finally {
+      clientConn.close()
+      serverConn.close()
+    }
   })
 })
 

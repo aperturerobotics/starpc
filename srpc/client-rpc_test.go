@@ -73,4 +73,31 @@ func TestClientRPCCancelBlockedStart(t *testing.T) {
 	}
 }
 
+func TestClientClosesWriterWhenStartFailsValidation(t *testing.T) {
+	closedCount := 0
+	client := NewClient(func(ctx context.Context, _ PacketDataHandler, _ CloseHandler) (PacketWriter, error) {
+		return &callbackPacketWriter{
+			write: func(*Packet) error { return nil },
+			close: func() error {
+				closedCount++
+				return nil
+			},
+		}, nil
+	})
+
+	if err := client.ExecCall(t.Context(), "", "method", NewRawMessage(nil, true), NewRawMessage(nil, true)); err == nil {
+		t.Fatal("expected ExecCall validation error for empty service")
+	}
+	if closedCount != 1 {
+		t.Fatalf("expected ExecCall to close writer once on validation failure, got %d", closedCount)
+	}
+
+	if _, err := client.NewStream(t.Context(), "", "method", nil); err == nil {
+		t.Fatal("expected NewStream validation error for empty service")
+	}
+	if closedCount != 2 {
+		t.Fatalf("expected NewStream to close writer once on validation failure, got %d", closedCount)
+	}
+}
+
 var _ PacketWriter = (*callbackPacketWriter)(nil)

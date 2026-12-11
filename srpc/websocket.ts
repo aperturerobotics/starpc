@@ -32,4 +32,14 @@ export class WebSocketConn extends StreamConn {
   public getSocket(): WebSocket {
     return this.socket
   }
+
+  // close closes the stream muxer and the underlying websocket.
+  public override close(err?: Error) {
+    super.close(err)
+    try {
+      this.socket.close()
+    } catch {
+      // Ignore close errors on an already closed websocket.
+    }
+  }
 }

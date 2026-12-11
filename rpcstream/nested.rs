@@ -313,8 +313,11 @@ where
         let stream = (self.caller)().await?;
         let rpc_stream = Arc::new(RpcStreamImpl::new(stream));
 
-        // Perform the init/ack handshake
-        open_rpc_stream(rpc_stream.as_ref(), &self.component_id, self.wait_ack).await?;
+        // Perform the init/ack handshake, closing the stream on failure.
+        if let Err(err) = open_rpc_stream(rpc_stream.as_ref(), &self.component_id, self.wait_ack).await {
+            let _ = rpc_stream.close().await;
+            return Err(err);
+        }
 
         Ok(rpc_data_transport(rpc_stream))
     }

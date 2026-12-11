@@ -8,7 +8,7 @@ import {
   buildDecodeMessageTransform,
   buildEncodeMessageTransform,
 } from './message.js'
-import { writeToPushable } from './pushable.js'
+import { closeIterator } from './termination.js'
 import type { MessageType, Message } from '@aptre/protobuf-es-lite'
 import { MethodIdempotency, MethodKind } from '@aptre/protobuf-es-lite'
 
@@ -56,34 +56,36 @@ export function createInvokeFn<R extends Message<R>, O extends Message<O>>(
       objectMode: true,
     })
 
-    // pipe responseSink to dataSink.
-    pipe(responseSink, buildEncodeMessageTransform(methodInfo.O), dataSink)
+    // pipe responseSink to dataSink and await completion before returning.
+    const responsePipe = Promise.resolve(
+      pipe(responseSink, buildEncodeMessageTransform(methodInfo.O), dataSink),
+    )
 
-    // requestSource is a Source of decoded request messages.
-    const requestSource = pipe(dataSource, requestDecode)
-
-    // build the request argument.
-    let requestArg: any
-    if (
-      methodInfo.kind === MethodKind.ClientStreaming ||
-      methodInfo.kind === MethodKind.BiDiStreaming
-    ) {
-      // use the request source as the argument.
-      requestArg = requestSource
-    } else {
-      // receive a single message for the argument.
-      for await (const msg of requestSource) {
-        requestArg = msg
-        break
-      }
-    }
-
-    if (!requestArg) {
-      throw new Error('request object was empty')
-    }
-
-    // Call the implementation.
     try {
+      // requestSource is a Source of decoded request messages.
+      const requestSource = pipe(dataSource, requestDecode)
+
+      // build the request argument.
+      let requestArg: any
+      if (
+        methodInfo.kind === MethodKind.ClientStreaming ||
+        methodInfo.kind === MethodKind.BiDiStreaming
+      ) {
+        // use the request source as the argument.
+        requestArg = requestSource
+      } else {
+        // receive a single message for the argument.
+        for await (const msg of requestSource) {
+          requestArg = msg
+          break
+        }
+      }
+
+      if (!requestArg) {
+        throw new Error('request object was empty')
+      }
+
+      // Call the implementation.
       const responseObj = methodProto(requestArg, context.signal, context)
       if (!responseObj) {
         throw new Error('return value was undefined')
@@ -93,7 +95,26 @@ export function createInvokeFn<R extends Message<R>, O extends Message<O>>(
         methodInfo.kind === MethodKind.BiDiStreaming
       ) {
         const response = responseObj as AsyncIterable<O>
-        return writeToPushable(response as AsyncIterable<O>, responseSink)
+        const iterator = response[Symbol.asyncIterator]()
+        const onAbort = () => closeIterator(iterator)
+        context.signal.addEventListener('abort', onAbort, { once: true })
+        try {
+          if (context.signal.aborted) {
+            closeIterator(iterator)
+          } else {
+            while (true) {
+              const next = await iterator.next()
+              if (next.done) {
+                break
+              }
+              responseSink.push(next.value)
+            }
+          }
+        } finally {
+          context.signal.removeEventListener('abort', onAbort)
+        }
+        responseSink.end()
+        await responsePipe
       } else {
         const responsePromise = responseObj as Promise<O>
         if (!responsePromise.then) {
@@ -105,14 +126,17 @@ export function createInvokeFn<R extends Message<R>, O extends Message<O>>(
         }
         responseSink.push(responseMsg)
         responseSink.end()
+        await responsePipe
       }
     } catch (err) {
       let asError = err as Error
       if (!asError?.message) {
         asError = new Error('error calling implementation: ' + err)
       }
-      // mux will return the error to the rpc caller.
-      responseSink.end()
+      // Fail the response sink with asError so dataSink cannot race a clean
+      // completion ahead of ServerRPC.invokeRPC's catch block.
+      responseSink.end(asError)
+      await responsePipe.catch(() => undefined)
       throw asError
     }
   }
