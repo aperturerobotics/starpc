@@ -94,7 +94,10 @@ impl<T: OpenStream + 'static> Client for SrpcClient<T> {
 
         // Cancellation and every early return release the directly owned incoming transport.
         let _cancel = ctx.cancel_token().drop_guard_ref();
-        rpc.start(Some(Bytes::from(input_data))).await?;
+        if let Err(err) = rpc.start(Some(Bytes::from(input_data))).await {
+            let _ = rpc.close().await;
+            return Err(err);
+        }
 
         // Read packets alongside the unary response without a second task or lifetime.
         let read = async {
@@ -108,7 +111,13 @@ impl<T: OpenStream + 'static> Client for SrpcClient<T> {
         let response = async {
             // A failed half-close means the call ended; msg_recv reports its outcome.
             let _ = rpc.close_send().await;
-            let output: O = rpc.msg_recv().await?;
+            let output: O = match rpc.msg_recv().await {
+                Ok(output) => output,
+                Err(err) => {
+                    let _ = rpc.close().await;
+                    return Err(err);
+                }
+            };
 
             // Process trailing completion before releasing the writer and receive capability.
             let _ = rpc.wait().await;
@@ -144,7 +153,10 @@ impl<T: OpenStream + 'static> Client for SrpcClient<T> {
 
         // Start the RPC.
         let first_data = first_msg.map(|d| Bytes::from(d.to_vec()));
-        rpc.start(first_data).await?;
+        if let Err(err) = rpc.start(first_data).await {
+            let _ = rpc.close().await;
+            return Err(err);
+        }
 
         // Spawn a task to handle incoming packets.
         let rpc_clone = rpc.clone();
@@ -382,6 +394,7 @@ mod tests {
         }
 
         let (opener, sender) = MockOpener::new();
+        let writer = opener.writer.clone();
         let client = SrpcClient::new(opener);
         sender
             .send(crate::packet::new_call_data_full(
@@ -393,6 +406,7 @@ mod tests {
             .unwrap();
         let result: Result<Reply> = client.exec_call("test", "call", &Reply::default()).await;
         assert!(result.is_err());
+        assert!(writer.closed.load(Ordering::SeqCst));
         tokio::time::timeout(std::time::Duration::from_secs(2), sender.closed())
             .await
             .expect("failed unary call retained its packet receiver");

@@ -379,3 +379,22 @@ class RpcStreamTest(unittest.IsolatedAsyncioTestCase):
         error = await asyncio.wait_for(failure, 1)
         self.assertIsInstance(error, RpcStreamProtocolError)
         await stream.aclose()
+
+    async def test_client_stream_aclose_closes_outer_response_generator(self) -> None:
+        outer_closed = asyncio.Event()
+
+        async def caller(
+            requests: AsyncIterable[rpcstream_pb2.RpcStreamPacket],
+        ) -> AsyncIterator[rpcstream_pb2.RpcStreamPacket]:
+            iterator = requests.__aiter__()
+            request = await anext(iterator)
+            self.assertEqual(request.WhichOneof("body"), "init")
+            try:
+                yield rpcstream_pb2.RpcStreamPacket(ack=rpcstream_pb2.RpcAck())
+                await asyncio.Future()
+            finally:
+                outer_closed.set()
+
+        stream = await build_rpc_stream_open_stream("test", caller)()
+        await stream.aclose()
+        await asyncio.wait_for(outer_closed.wait(), 1)

@@ -38,7 +38,8 @@ func HandleProxyRpcStream[T RpcStream](stream RpcStream, getter RpcProxyGetter[T
 	remoteCaller, remoteComponentID, remoteCallerRel, err := getter(ctx, componentID)
 	if remoteCallerRel != nil {
 		defer remoteCallerRel()
-	} else if err == nil {
+	}
+	if err == nil && remoteCaller == nil {
 		err = ErrNoServerForComponent
 	}
 
@@ -90,13 +91,17 @@ func HandleProxyRpcStream[T RpcStream](stream RpcStream, getter RpcProxyGetter[T
 	return outErr
 }
 
-// copies s1 to s2
+// copyRpcStreamTo copies messages from s1 to s2, forwarding clean EOF as
+// CloseSend and tearing down both streams on error.
 func copyRpcStreamTo(s1, s2 RpcStream, errCh chan error) {
 	rerr := func() error {
 		pkt := srpc.NewRawMessage(nil, true)
 		for {
 			err := s1.MsgRecv(pkt)
 			if err != nil {
+				if err == io.EOF {
+					return nil
+				}
 				return err
 			}
 			if len(pkt.GetData()) == 0 {
@@ -110,15 +115,12 @@ func copyRpcStreamTo(s1, s2 RpcStream, errCh chan error) {
 		}
 	}()
 
-	s1Err := s1.Close()
-	if rerr == nil && s1Err != nil {
-		rerr = s1Err
-	}
 	if rerr != nil {
+		_ = s1.Close()
+		_ = s2.Close()
 		if errCh != nil {
 			errCh <- rerr
 		}
-		_ = s2.Close()
 		return
 	}
 

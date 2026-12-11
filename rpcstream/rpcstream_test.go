@@ -231,25 +231,23 @@ func (m *memoryRpcStream) MsgSend(msg srpc.Message) error {
 	if err != nil {
 		return err
 	}
-	return m.Send(&RpcStreamPacket{
-		Body: &RpcStreamPacket_Data{
-			Data: data,
-		},
-	})
+	pkt := &RpcStreamPacket{}
+	if err := pkt.UnmarshalVT(data); err != nil {
+		return err
+	}
+	return m.Send(pkt)
 }
 
 func (m *memoryRpcStream) MsgRecv(msg srpc.Message) error {
-	for {
-		pkt, err := m.Recv()
-		if err != nil {
-			return err
-		}
-		data := pkt.GetData()
-		if len(data) == 0 {
-			continue
-		}
-		return msg.UnmarshalVT(data)
+	pkt, err := m.Recv()
+	if err != nil {
+		return err
 	}
+	data, err := pkt.MarshalVT()
+	if err != nil {
+		return err
+	}
+	return msg.UnmarshalVT(data)
 }
 
 func (m *memoryRpcStream) CloseSend() error {
@@ -342,6 +340,72 @@ func requireHandleRpcStreamDone(t *testing.T, done <-chan error, want error) {
 
 func timeAfterTestTimeout() <-chan time.Time {
 	return time.After(time.Second)
+}
+
+func TestHandleProxyRpcStreamAllowsNilReleaseAndHalfClose(t *testing.T) {
+	// Connect client <-> proxy <-> remote using memoryRpcStream pairs.
+	clientSide, proxyIngress := newMemoryRpcStreamPair(t)
+	proxyEgress, remoteSide := newMemoryRpcStreamPair(t)
+
+	proxyDone := make(chan error, 1)
+	go func() {
+		proxyDone <- HandleProxyRpcStream(proxyIngress, func(ctx context.Context, componentID string) (RpcStreamCaller[RpcStream], string, func(), error) {
+			return func(context.Context) (RpcStream, error) {
+				return proxyEgress, nil
+			}, componentID, nil, nil
+		})
+	}()
+
+	// Remote reads init, sends ack, waits for client half-close, then sends a reply.
+	remoteDone := make(chan error, 1)
+	go func() {
+		initPkt, err := remoteSide.Recv()
+		if err != nil {
+			remoteDone <- err
+			return
+		}
+		if initPkt.GetInit().GetComponentId() != "comp-1" {
+			remoteDone <- errors.New("unexpected component id")
+			return
+		}
+		if err := remoteSide.Send(&RpcStreamPacket{Body: &RpcStreamPacket_Ack{Ack: &RpcAck{}}}); err != nil {
+			remoteDone <- err
+			return
+		}
+		// Wait for caller half-close EOF before replying.
+		if _, err := remoteSide.Recv(); err != io.EOF {
+			remoteDone <- errors.New("expected EOF from caller half-close")
+			return
+		}
+		if err := remoteSide.Send(&RpcStreamPacket{Body: &RpcStreamPacket_Data{Data: []byte("after-half-close")}}); err != nil {
+			remoteDone <- err
+			return
+		}
+		remoteDone <- remoteSide.CloseSend()
+	}()
+
+	sendRpcStreamInit(t, clientSide, "comp-1")
+	ack := requireRpcStreamAck(t, clientSide)
+	if ack.GetAck().GetError() != "" {
+		t.Fatalf("unexpected ack error: %s", ack.GetAck().GetError())
+	}
+
+	// Half-close the client side and confirm the remote reply still arrives.
+	if err := clientSide.CloseSend(); err != nil {
+		t.Fatalf("client CloseSend: %v", err)
+	}
+	reply, err := clientSide.Recv()
+	if err != nil {
+		t.Fatalf("receive reply after half-close: %v", err)
+	}
+	if string(reply.GetData()) != "after-half-close" {
+		t.Fatalf("unexpected reply %q", reply.GetData())
+	}
+	if _, err := clientSide.Recv(); err != io.EOF {
+		t.Fatalf("expected EOF after reply, got %v", err)
+	}
+	requireHandleRpcStreamDone(t, proxyDone, nil)
+	requireHandleRpcStreamDone(t, remoteDone, nil)
 }
 
 // _ is a type assertion.

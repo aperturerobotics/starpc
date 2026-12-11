@@ -24,6 +24,8 @@ export class BroadcastChannelDuplex<T> implements Duplex<
   public sink: (source: Source<T>) => Promise<void>
   // source is the source for outgoing messages.
   public source: AsyncGenerator<T>
+  // closed guards close() so repeat teardowns do not throw on closed channels.
+  private closed = false
 
   constructor(read: BroadcastChannel, write: BroadcastChannel) {
     this.read = read
@@ -32,9 +34,17 @@ export class BroadcastChannelDuplex<T> implements Duplex<
     this.source = this._createSource()
   }
 
-  // close closes the message port.
+  // close closes the broadcast channels.
   public close() {
-    this.write.postMessage(null)
+    if (this.closed) {
+      return
+    }
+    this.closed = true
+    try {
+      this.write.postMessage(null)
+    } catch {
+      // Ignore postMessage failures when the channel is already closed.
+    }
     this.write.close()
     this.read.close()
   }
