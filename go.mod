@@ -3,7 +3,7 @@ module github.com/aperturerobotics/starpc
 go 1.27.0
 
 require (
-	github.com/aperturerobotics/abseil-cpp v0.0.0-20261118220503-715c128d7a7c // aperture-2
+	github.com/aperturerobotics/abseil-cpp v0.0.0-20261211001350-20e444ee7b52 // master
 	github.com/aperturerobotics/common v0.38.4 // latest
 	github.com/aperturerobotics/go-websocket v1.8.15-0.20261024221652-c1205734f50c // master
 	github.com/aperturerobotics/protobuf v0.0.0-20260203024654-8201686529c4 // wasi

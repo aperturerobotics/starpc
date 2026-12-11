@@ -1,4 +1,6 @@
+import tomllib
 import unittest
+from pathlib import Path
 
 from google.protobuf import descriptor_pool
 
@@ -31,7 +33,18 @@ class ControlMessagesTest(unittest.TestCase):
     def test_runtime_pin(self) -> None:
         import google.protobuf
 
-        self.assertEqual(google.protobuf.__version__, "6.33.5")
+        pyproject_path = Path(__file__).resolve().parents[2] / "pyproject.toml"
+        with pyproject_path.open("rb") as f:
+            pyproject = tomllib.load(f)
+        deps = pyproject["project"]["dependencies"]
+        pinned = [
+            dep.removeprefix("protobuf==")
+            for dep in deps
+            if dep.startswith("protobuf==")
+        ]
+        self.assertEqual(len(pinned), 1)
+        self.assertTrue(pinned[0].startswith("6."), pinned[0])
+        self.assertEqual(google.protobuf.__version__, pinned[0])
 
 
 if __name__ == "__main__":
