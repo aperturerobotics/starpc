@@ -127,8 +127,13 @@ if needs_language cpp; then
     echo "Building C++ server/client..."
     mkdir -p "$REPO_DIR/build"
     pushd "$REPO_DIR/build" > /dev/null
-    cmake "$REPO_DIR" -DCMAKE_BUILD_TYPE=Release > /dev/null 2>&1
-    cmake --build . --target cpp-integration-server cpp-integration-client --parallel > /dev/null 2>&1
+    cmake_args=("$REPO_DIR" -DCMAKE_BUILD_TYPE=Release)
+    if command -v ninja >/dev/null 2>&1; then
+        cmake_args+=(-G Ninja)
+    fi
+    cpp_jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+    cmake "${cmake_args[@]}" > /dev/null 2>&1
+    cmake --build . --target cpp-integration-server cpp-integration-client --parallel "$cpp_jobs" > /dev/null 2>&1
     popd > /dev/null
 fi
 
