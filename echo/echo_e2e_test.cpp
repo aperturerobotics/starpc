@@ -456,9 +456,11 @@ bool TestClientStream(starpc::Mux *mux)
 					starpc::Error::OK);
 	if (err != starpc::Error::OK)
 		return Fail("send", err);
-	err = call.Rpc()->WriteCallData("", false, true, starpc::Error::OK);
-	if (err != starpc::Error::OK)
-		return Fail("close send", err);
+	/*
+	 * The server replies after one message, so the call may already have
+	 * ended: a failed half-close leaves the outcome to ReadEcho.
+	 */
+	(void)call.Rpc()->WriteCallData("", false, true, starpc::Error::OK);
 	return ReadEcho(call.Rpc(), "reply");
 }
 

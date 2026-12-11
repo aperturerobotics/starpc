@@ -314,12 +314,11 @@ bool TestClientStream(const std::string &host, int port)
 		return false;
 	}
 
-	err = rpc->WriteCallData("", false, true, starpc::Error::OK);
-	if (err != starpc::Error::OK) {
-		std::cerr << "FAILED: close send" << std::endl;
-		CleanupConn(fd, done, reader);
-		return false;
-	}
+	/*
+	 * The server replies after one message, so the call may already have
+	 * ended: a failed half-close leaves the outcome to ReadOne.
+	 */
+	(void)rpc->WriteCallData("", false, true, starpc::Error::OK);
 
 	std::string resp_data;
 	err = rpc->ReadOne(&resp_data);
@@ -422,10 +421,14 @@ bool TestBidiStream(const std::string &host, int port)
 		return false;
 	}
 
-	/* Close send. */
+	/* The server reads until EOF, so the call is open to half-close. */
 	err = rpc->WriteCallData("", false, true, starpc::Error::OK);
 	if (err != starpc::Error::OK) {
-		std::cerr << "FAILED: close send" << std::endl;
+		std::cerr << "FAILED: close send: " << starpc::ErrorString(err)
+			  << std::endl;
+		rpc->Close();
+		CleanupConn(fd, done, reader);
+		return false;
 	}
 
 	rpc->Close();
