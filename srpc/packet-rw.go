@@ -1,7 +1,7 @@
 package srpc
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/binary"
 	"io"
@@ -13,27 +13,38 @@ import (
 const (
 	// maxMessageSize is the max message size in bytes.
 	maxMessageSize = 10_000_000
-	// readBufferSize is the packet read scratch buffer size.
-	readBufferSize = 2048
-	// pooledWriteBufferMaxSize is the largest outbound frame buffer to pool.
-	pooledWriteBufferMaxSize = 64 * 1024
+	// bufioReaderSize is the size of pooled buffered readers for PacketReadWriter.
+	bufioReaderSize = 8 * 1024
 )
+
+// frameBufferSizes are the fixed capacities for pooled read/write frame buffers.
+// Sizes above 128 KiB include header headroom so 256 KiB, 512 KiB, and 1 MiB
+// payloads with SRPC framing fit without spilling into the next size class.
+var frameBufferSizes = [...]int{
+	4 * 1024,
+	16 * 1024,
+	64 * 1024,
+	128 * 1024,
+	264 * 1024,
+	520 * 1024,
+	1056 * 1024,
+}
 
 var (
-	readBufferPool = sync.Pool{
+	bufioReaderPool = sync.Pool{
 		New: func() any {
-			return new([readBufferSize]byte)
+			return bufio.NewReaderSize(nil, bufioReaderSize)
 		},
 	}
-	writeBufferPool = sync.Pool{
-		New: func() any {
-			return new(writeBuffer)
-		},
-	}
+	frameBufferPools [len(frameBufferSizes)]sync.Pool
 )
 
-type writeBuffer struct {
+// frameBuffer wraps a byte slice borrowed from a size-classed pool.
+type frameBuffer struct {
+	// data is the active slice of length requested by the caller.
 	data []byte
+	// poolIdx is the index into frameBufferPools, or -1 if unpooled.
+	poolIdx int
 }
 
 // PacketReadWriter reads and writes packets from a io.ReadWriter.
@@ -41,8 +52,6 @@ type writeBuffer struct {
 type PacketReadWriter struct {
 	// rw is the io.ReadWriterCloser
 	rw io.ReadWriteCloser
-	// buf is the buffered data
-	buf bytes.Buffer
 	// writeMtx is the write mutex
 	writeMtx sync.Mutex
 }
@@ -81,8 +90,8 @@ func (r *PacketReadWriter) WritePacketMessage(p SizedMessage) error {
 	}
 
 	// Frame the packet behind its little-endian length prefix.
-	writeBuf := getWriteBuffer(4 + msgSize)
-	defer putWriteBuffer(writeBuf)
+	writeBuf := getFrameBuffer(4 + msgSize)
+	defer putFrameBuffer(writeBuf)
 	data := writeBuf.data
 	binary.LittleEndian.PutUint32(data, uint32(msgSize)) //nolint:gosec
 
@@ -122,69 +131,54 @@ func (r *PacketReadWriter) ReadPump(cb PacketDataHandler, closed CloseHandler) {
 // ReadToHandler reads data to the given handler.
 // Does not handle closing the stream, use ReadPump instead.
 func (r *PacketReadWriter) ReadToHandler(cb PacketDataHandler) error {
-	// Borrow a read buffer for the life of the loop.
-	var currLen uint32
-	bufPtr := readBufferPool.Get().(*[readBufferSize]byte)
-	defer readBufferPool.Put(bufPtr)
-	buf := bufPtr[:]
-	isOpen := true
+	// Borrow a buffered reader for the life of the loop.
+	br := bufioReaderPool.Get().(*bufio.Reader)
+	br.Reset(r.rw)
+	defer func() {
+		br.Reset(nil)
+		bufioReaderPool.Put(br)
+	}()
 
-	// Read until EOF, emitting each complete frame to the handler.
-	for isOpen {
-		// read some data into the buffer
-		n, err := r.rw.Read(buf)
+	// Read each length-prefixed frame directly into a pooled buffer and emit it.
+	var lenBuf [4]byte
+	for {
+		// Read the 4-byte little-endian length prefix.
+		n, err := io.ReadFull(br, lenBuf[:])
 		if err != nil {
-			if err == io.EOF || err == context.Canceled {
-				isOpen = false
-			} else {
-				return err
+			if err == io.EOF || (n == 0 && err == context.Canceled) {
+				return nil
 			}
-		}
-
-		// push the data to r.buf
-		_, err = r.buf.Write(buf[:n])
-		if err != nil {
+			if err == context.Canceled {
+				return io.ErrUnexpectedEOF
+			}
 			return err
 		}
 
-	EmitIfEnough:
-
-		// check if we have enough data for a length prefix
-		bufLen := r.buf.Len()
-		if bufLen < 4 {
-			continue
-		}
-
-		// parse the length prefix if not done already
+		// Validate the declared packet length before allocating or reading.
+		currLen := binary.LittleEndian.Uint32(lenBuf[:])
 		if currLen == 0 {
-			currLen = r.readLengthPrefix(r.buf.Bytes()[:4])
-			if currLen == 0 {
-				return errors.New("unexpected zero len prefix")
-			}
-			if currLen > uint32(maxMessageSize) {
-				return errors.Wrapf(ErrMessageTooLarge, "size %v greater than maximum %v", currLen, maxMessageSize)
-			}
+			return errors.New("unexpected zero len prefix")
+		}
+		if currLen > uint32(maxMessageSize) {
+			return errors.Wrapf(ErrMessageTooLarge, "size %v greater than maximum %v", currLen, maxMessageSize)
 		}
 
-		// emit the packet if fully buffered
-		if currLen != 0 && bufLen >= int(currLen)+4 {
-			pkt := r.buf.Next(int(currLen + 4))[4:]
-			currLen = 0
-			if err := cb(pkt); err != nil {
-				return err
+		// Read the full packet body into a sized buffer and invoke the handler.
+		frameBuf := getFrameBuffer(int(currLen))
+		_, err = io.ReadFull(br, frameBuf.data)
+		if err != nil {
+			putFrameBuffer(frameBuf)
+			if err == io.EOF || err == context.Canceled {
+				return io.ErrUnexpectedEOF
 			}
-
-			// check if there's still enough in the buffer
-			goto EmitIfEnough
+			return err
+		}
+		cbErr := cb(frameBuf.data)
+		putFrameBuffer(frameBuf)
+		if cbErr != nil {
+			return cbErr
 		}
 	}
-
-	// closed: a clean frame boundary has no buffered bytes; otherwise EOF
-	// ended a prefix or packet body before completion.
-	if currLen != 0 || r.buf.Len() != 0 {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
 }
 
 // Close closes the packet rw.
@@ -192,37 +186,39 @@ func (r *PacketReadWriter) Close() error {
 	return r.rw.Close()
 }
 
-// readLengthPrefix reads the length prefix.
-func (r *PacketReadWriter) readLengthPrefix(b []byte) uint32 {
-	if len(b) < 4 {
-		return 0
+// frameBufferClass returns the smallest size-class index and capacity that fits
+// size, or (-1, 0) when size exceeds the largest pooled class.
+func frameBufferClass(size int) (int, int) {
+	for idx, capSize := range frameBufferSizes {
+		if size <= capSize {
+			return idx, capSize
+		}
 	}
-	return binary.LittleEndian.Uint32(b)
+	return -1, 0
 }
 
-// getWriteBuffer returns a buffer of the given size: pooled when the size is
-// small, and freshly allocated otherwise.
-func getWriteBuffer(size int) *writeBuffer {
-	// Allocate a frame too large for the pool directly.
-	if size > pooledWriteBufferMaxSize {
-		return &writeBuffer{data: make([]byte, size)}
+// getFrameBuffer returns a buffer of length size from the matching size class,
+// or allocates one directly when size exceeds the largest pooled class.
+func getFrameBuffer(size int) *frameBuffer {
+	idx, capSize := frameBufferClass(size)
+	if idx < 0 {
+		return &frameBuffer{data: make([]byte, size), poolIdx: -1}
 	}
-
-	// Reuse a pooled buffer, growing it when it is too small.
-	buf := writeBufferPool.Get().(*writeBuffer)
-	if cap(buf.data) < size {
-		buf.data = make([]byte, size)
+	if v := frameBufferPools[idx].Get(); v != nil {
+		buf := v.(*frameBuffer)
+		buf.data = buf.data[:size]
+		return buf
 	}
-	buf.data = buf.data[:size]
-	return buf
+	return &frameBuffer{data: make([]byte, size, capSize), poolIdx: idx}
 }
 
-func putWriteBuffer(buf *writeBuffer) {
-	if cap(buf.data) <= pooledWriteBufferMaxSize {
-		clear(buf.data)
-		buf.data = buf.data[:0]
-		writeBufferPool.Put(buf)
+// putFrameBuffer returns a pooled buffer to its size class.
+func putFrameBuffer(buf *frameBuffer) {
+	if buf.poolIdx < 0 {
+		return
 	}
+	buf.data = buf.data[:0]
+	frameBufferPools[buf.poolIdx].Put(buf)
 }
 
 // _ is a type assertion

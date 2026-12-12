@@ -83,3 +83,69 @@ func TestPacketUnmarshalCopiesByteFields(t *testing.T) {
 		t.Fatalf("unmarshal retained source bytes: got %q want %q", got, want)
 	}
 }
+
+type sliceReadWriteCloser struct {
+	data []byte
+	off  int
+}
+
+func (s *sliceReadWriteCloser) Read(p []byte) (int, error) {
+	if s.off >= len(s.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, s.data[s.off:])
+	s.off += n
+	return n, nil
+}
+
+func (s *sliceReadWriteCloser) Write(p []byte) (int, error) {
+	return len(p), nil
+}
+
+func (s *sliceReadWriteCloser) Close() error {
+	return nil
+}
+
+// BenchmarkPacketReadWriterLargeFrames measures write + read framing of 256 KiB
+// packets across fresh PacketReadWriter instances, matching per-RPC streams.
+func BenchmarkPacketReadWriterLargeFrames(b *testing.B) {
+	// Encode one 256 KiB packet frame once for the read side.
+	payload := make([]byte, 256*1024)
+	pkt := NewCallDataPacket(payload, false, true, nil)
+	var wire bytes.Buffer
+	rwc := &chunkedReadWriteCloser{maxWrite: len(payload) + 1024}
+	if err := NewPacketReadWriter(rwc).WritePacket(pkt); err != nil {
+		b.Fatal(err)
+	}
+	wire.Write(rwc.Bytes())
+	wireBytes := wire.Bytes()
+
+	// Benchmark write and read over fresh PacketReadWriters.
+	b.Run("write-256k", func(b *testing.B) {
+		sink := &sliceReadWriteCloser{}
+		prw := NewPacketReadWriter(sink)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			if err := prw.WritePacket(pkt); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("read-256k", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			src := &sliceReadWriteCloser{data: wireBytes}
+			prw := NewPacketReadWriter(src)
+			if err := prw.ReadToHandler(func(data []byte) error {
+				if len(data) == 0 {
+					b.Fatal("empty packet")
+				}
+				return nil
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
