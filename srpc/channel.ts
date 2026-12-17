@@ -346,10 +346,26 @@ export class ChannelStream<T = Uint8Array> implements Duplex<
   }
 
   private onMessage(ev: MessageEvent<ChannelStreamMessage<T>>) {
+    // Reject non-object MessagePort payloads loudly so transport corruption
+    // fails the stream instead of hanging callers indefinitely.
     const msg = ev.data
-    if (!msg || msg.from === this.localId || !msg.from) {
+    if (!msg || typeof msg !== 'object') {
+      if (isMessagePort(this.channel)) {
+        const receivedType = msg === null ? 'null' : typeof msg
+        this.finish(
+          new Error(
+            `channel stream: received non-object message (got ${receivedType})`,
+          ),
+          true,
+        )
+      }
       return
     }
+    if (msg.from === this.localId || !msg.from) {
+      return
+    }
+
+    // Update liveness and handshake state from the remote peer.
     this.idleWatchdog?.feed()
     if (msg.ack || msg.opened) {
       this.onRemoteAcked()
@@ -357,6 +373,8 @@ export class ChannelStream<T = Uint8Array> implements Duplex<
     if (msg.opened) {
       this.onRemoteOpened()
     }
+
+    // Push incoming data and process teardown or half-close control flags.
     const { data, closed, error: err, teardown } = msg
     if (data !== undefined) {
       this._source.push(data)

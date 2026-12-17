@@ -63,6 +63,92 @@ describe('ChannelStream', () => {
       passive.close()
     }
   })
+
+  it('tears down a MessagePort stream loudly when a null payload arrives', async () => {
+    // Open a MessagePort ChannelStream and listen for peer teardown messages.
+    const { port1, port2 } = new MessageChannel()
+    const stream = new ChannelStream<Uint8Array>('server', port1, {
+      remoteOpen: true,
+    })
+    const receivedOnPeer: unknown[] = []
+    port2.onmessage = (ev) => {
+      receivedOnPeer.push(ev.data)
+    }
+    port2.start()
+    const next = stream.source[Symbol.asyncIterator]().next()
+
+    // Deliver a null payload simulating a dropped Electron MessagePortMain frame.
+    try {
+      port2.postMessage(null)
+
+      await expect(next).rejects.toThrow(
+        'channel stream: received non-object message (got null)',
+      )
+      expect((stream as any).closed).toBe(true)
+      expect(port1.onmessage).toBe(null)
+      await vi.waitFor(() => {
+        expect(receivedOnPeer).toContainEqual(
+          expect.objectContaining({
+            closed: true,
+            from: 'server',
+            teardown: true,
+          }),
+        )
+      })
+    } finally {
+      stream.close()
+      port2.close()
+    }
+  })
+
+  it('tears down a MessagePort stream loudly when a primitive payload arrives', async () => {
+    // Open a MessagePort ChannelStream and start reading from its source.
+    const { port1, port2 } = new MessageChannel()
+    const stream = new ChannelStream<Uint8Array>('server', port1, {
+      remoteOpen: true,
+    })
+    const next = stream.source[Symbol.asyncIterator]().next()
+
+    // Deliver a non-object string payload and require immediate stream failure.
+    try {
+      port2.postMessage('corrupt')
+
+      await expect(next).rejects.toThrow(
+        'channel stream: received non-object message (got string)',
+      )
+      expect((stream as any).closed).toBe(true)
+      expect(port1.onmessage).toBe(null)
+    } finally {
+      stream.close()
+      port2.close()
+    }
+  })
+
+  it('ignores non-object messages on BroadcastChannel streams', async () => {
+    // Open a BroadcastChannel stream pair and an unrelated channel on the same name.
+    const channelName = `channel-stream-bc-null-${Date.now()}-${Math.random()}`
+    const clientToServer = `${channelName}-c2s`
+    const serverToClient = `${channelName}-s2c`
+    const client = new ChannelStream<Uint8Array>('client', {
+      tx: new BroadcastChannel(clientToServer),
+      rx: new BroadcastChannel(serverToClient),
+    })
+    const server = new ChannelStream<Uint8Array>('server', {
+      tx: new BroadcastChannel(serverToClient),
+      rx: new BroadcastChannel(clientToServer),
+    })
+    const noise = new BroadcastChannel(clientToServer)
+
+    // Post a null noise message and confirm normal RPC traffic still succeeds.
+    try {
+      noise.postMessage(null)
+      await expectPeerWriteAfterLocalSourceCompletes(client, server)
+    } finally {
+      noise.close()
+      client.close()
+      server.close()
+    }
+  })
 })
 
 async function expectPeerWriteAfterLocalSourceCompletes(
