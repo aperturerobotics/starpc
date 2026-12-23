@@ -1,0 +1,43 @@
+/// EchoServer implements the Echoer service for tests and interoperation.
+namespace echo
+
+/// RESPONSE_COUNT is how many times EchoServerStream repeats its request.
+pub const RESPONSE_COUNT: u64 = 5
+
+/// EchoServer returns each message it receives, waiting interval between streamed responses.
+pub layer EchoServer(interval: std.time.Duration): EchoerServer needs { std.tasks.Tasks } {
+    /// echo returns the request.
+    fn echo(move request: EchoMsg) -> EchoMsg fails { starpc.Error } { request }
+
+    /// echo_server_stream sends the request back RESPONSE_COUNT times.
+    fn echo_server_stream(move request: EchoMsg, move stream: EchoerEchoServerStreamStream) fails { starpc.Error } {
+        for _ in 0..RESPONSE_COUNT {
+            stream.send(request)?
+            //bloodstyle:timer external
+            try { std.tasks.sleep(interval)? } catch { std.tasks.Cancelled { .. } => fail starpc.Error.Canceled }
+        }
+    }
+
+    /// echo_client_stream returns the first request.
+    fn echo_client_stream(mut stream: EchoerEchoClientStreamStream) -> EchoMsg fails { starpc.Error } {
+        let .Some(request) = stream.recv()? else { fail starpc.Error.EndOfStream }
+        request
+    }
+
+    /// echo_bidi_stream greets the client and then returns each request, refusing an empty one.
+    fn echo_bidi_stream(move stream: EchoerEchoBidiStreamStream) fails { starpc.Error } {
+        stream.send(EchoMsg { body: "hello from server" })?
+        while stream.recv()? is .Some(request) {
+            if request.body.is_empty() { fail starpc.Error.from_message("got message with empty body") }
+            stream.send(request)?
+        }
+    }
+
+    /// rpc_stream serves no nested components.
+    fn rpc_stream(move _stream: EchoerRpcStreamStream) fails { starpc.Error } {
+        fail starpc.Error.from_message("not implemented")
+    }
+
+    /// do_nothing returns an empty message.
+    fn do_nothing(move request: google.protobuf.Empty) -> google.protobuf.Empty fails { starpc.Error } { request }
+}

@@ -1,0 +1,29 @@
+/// Canceler cancels a call from a task that does not own it.
+namespace starpc
+
+/// Canceler wakes a client blocked in recv, which canceling its task does not do.
+/// Send it to the other task through a channel, since a forked task cannot capture it.
+/// While it is held, the call's peer does not see the stream close.
+pub linear struct Canceler {
+    /// local delivers the cancellation to the client that owns the call.
+    priv local: std.sync.Sink<Result<Packet, Error>>
+    /// remote delivers the cancellation to the server.
+    priv remote: std.sync.Sink<Result<Packet, Error>>
+}
+
+/// cancel ends the call at both ends. The client reads any queued messages, then Canceled.
+pub fn Canceler.cancel(move c: Canceler) {
+    // Queue the cancellation at each end before closing, so neither reports a lost transport.
+    let _ = c.remote.send(.Ok(.CallCancel(true)))
+    let _ = c.local.send(.Err(.Canceled))
+    std.sync.Sink.close(c.remote)
+    std.sync.Sink.close(c.local)
+    c.release()
+}
+
+/// release drops the handle without canceling the call.
+pub fn Canceler.release(move c: Canceler) {
+    let Canceler { local, remote } = move c
+    std.sync.Sink.release(move local)
+    std.sync.Sink.release(move remote)
+}

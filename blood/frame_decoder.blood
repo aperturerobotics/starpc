@@ -1,0 +1,55 @@
+/// FrameDecoder splits a byte stream into packets framed by a little-endian u32 length.
+namespace starpc
+
+/// MAX_MESSAGE_SIZE is the largest encoded packet a peer may send, in bytes.
+pub const MAX_MESSAGE_SIZE: u64 = 10_000_000
+
+/// FRAME_PREFIX_SIZE is the size of the length that precedes each packet, in bytes.
+priv const FRAME_PREFIX_SIZE: u64 = 4
+
+/// FrameDecoder holds the bytes of a frame that has not fully arrived.
+pub struct FrameDecoder {
+    /// pending is the start of the next frame.
+    priv pending: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// feed appends chunk and pushes each completed packet to out.
+/// Packets before a bad frame are still pushed. After a failure the byte stream is unusable.
+pub fn FrameDecoder.feed(mut d: FrameDecoder, chunk: [u8], mut out: Vec<Packet>) fails { Error } {
+    // Join the chunk to the partial frame before it.
+    d.pending.push_bytes(chunk)
+
+    // Decode each whole frame, rejecting a bad length before waiting for its body.
+    let at: u64 = 0
+    while d.pending.len() - at >= FRAME_PREFIX_SIZE {
+        let body = at + FRAME_PREFIX_SIZE
+        let size = std.bytes.load_u32_le(d.pending.view_of(), at).to_u64()
+        if size == 0 { fail .ZeroLengthFrame }
+        if size > MAX_MESSAGE_SIZE { fail .MessageTooLarge }
+        if d.pending.len() - body < size { break }
+        out.push(Packet.decode(d.pending.view_of()[body..body + size])?)
+        at = body + size
+    }
+
+    // Drop the decoded frames once, however many the chunk held.
+    d.pending.consume(at)
+}
+
+/// finish fails when the byte stream ended inside a frame.
+pub fn FrameDecoder.finish(d: FrameDecoder) fails { Error } {
+    if !d.pending.is_empty() { fail .UnexpectedEof }
+}
+
+/// encode_frame returns the packet behind its length prefix.
+pub fn Packet.encode_frame(p: Packet) -> Vec<u8> fails { Error } {
+    // Reject an oversized packet before encoding it.
+    let size = p.encoded_len()
+    if size > MAX_MESSAGE_SIZE { fail .MessageTooLarge }
+
+    // Encode the packet directly after the prefix.
+    let frame = std.bytes.Bytes.with_capacity(FRAME_PREFIX_SIZE + size)
+    frame.push_u32_le(size.to_u32())
+    let w = proto.Writer.from_bytes(move frame)
+    p.write(mut w)
+    w.finish()
+}

@@ -1,0 +1,102 @@
+/// Error reports why a call, packet or frame failed, with the identity it carries across the wire.
+namespace starpc
+
+/// CODE_RESET identifies a transport that was reset.
+pub const CODE_RESET: i32 = 1
+
+/// CODE_CLOSED_BEFORE_COMPLETION identifies a transport that closed without a verdict.
+pub const CODE_CLOSED_BEFORE_COMPLETION: i32 = 2
+
+/// CODE_DEADLINE_EXCEEDED identifies a deadline that passed at the remote end.
+pub const CODE_DEADLINE_EXCEEDED: i32 = 3
+
+/// MIN_APPLICATION_CODE is the first code an application may assign to its own errors.
+pub const MIN_APPLICATION_CODE: i32 = 1024
+
+/// Error is a failure of a call, a packet or a frame.
+@derive(Eq, Show)
+pub enum Error {
+    /// Application is a handler's own error, or any error the remote end reported, with its text and identities.
+    Application { message: str, codes: Vec<i32> }
+    /// Canceled reports that either end canceled the call.
+    Canceled
+    /// ClosedBeforeCompletion reports that the transport closed before the remote end completed the call.
+    ClosedBeforeCompletion
+    /// Completed reports a message sent or received after that side completed.
+    Completed
+    /// DeadlineExceeded reports that the call's deadline passed.
+    DeadlineExceeded
+    /// DuplicateStart reports a second CallStart on one stream.
+    DuplicateStart
+    /// EmptyMethodId reports a CallStart without a method.
+    EmptyMethodId
+    /// EmptyPacket reports a CallData that carries nothing.
+    EmptyPacket
+    /// EmptyServiceId reports a CallStart without a service.
+    EmptyServiceId
+    /// EndOfStream reports that the remote end completed without sending a required message.
+    EndOfStream
+    /// InvalidMessage reports bytes that do not decode as the expected message.
+    InvalidMessage
+    /// MessageTooLarge reports a packet over MAX_MESSAGE_SIZE.
+    MessageTooLarge
+    /// Reset reports that the transport was reset.
+    Reset
+    /// UnexpectedEof reports a byte stream that ended inside a frame.
+    UnexpectedEof
+    /// Unimplemented reports that no handler serves the requested method.
+    Unimplemented
+    /// UnrecognizedPacket reports a packet without a known body.
+    UnrecognizedPacket
+    /// ZeroLengthFrame reports a frame whose length prefix is zero.
+    ZeroLengthFrame
+}
+
+/// from_message builds an application error that carries only text.
+pub fn Error.from_message(message: str) -> Error {
+    .Application { message: message.clone(), codes: [] }
+}
+
+/// from_code builds an application error that keeps its identity across the wire.
+pub fn Error.from_code(message: str, code: i32) -> Error {
+    .Application { message: message.clone(), codes: [code] }
+}
+
+/// message returns the diagnostic text sent to the remote end.
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .Application { message, .. } => message.clone(),
+        .Canceled => "context canceled",
+        .ClosedBeforeCompletion => "stream closed before the remote reported completion",
+        .Completed => "unexpected packet after rpc was completed",
+        .DeadlineExceeded => "context deadline exceeded",
+        .DuplicateStart => "call start must be sent only once",
+        .EmptyMethodId => "method id empty",
+        .EmptyPacket => "invalid empty packet",
+        .EmptyServiceId => "service id empty",
+        .EndOfStream => "EOF",
+        .InvalidMessage => "invalid message",
+        .MessageTooLarge => "message too large",
+        .Reset => "stream reset",
+        .UnexpectedEof => "unexpected EOF",
+        .Unimplemented => "unimplemented",
+        .UnrecognizedPacket => "unrecognized packet type",
+        .ZeroLengthFrame => "unexpected zero len prefix",
+    }
+}
+
+/// codes returns the identities sent to the remote end, outermost first.
+pub fn Error.codes(e: Error) -> Vec<i32> {
+    match e {
+        .Application { codes, .. } => codes.clone(),
+        .Reset => [CODE_RESET],
+        .ClosedBeforeCompletion => [CODE_CLOSED_BEFORE_COMPLETION],
+        .DeadlineExceeded => [CODE_DEADLINE_EXCEEDED],
+        _ => [],
+    }
+}
+
+/// has_code reports whether code is one of the error's identities.
+pub fn Error.has_code(e: Error, code: i32) -> bool {
+    e.codes().contains(code)
+}

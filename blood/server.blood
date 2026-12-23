@@ -1,0 +1,109 @@
+/// The server runs the calls that transports deliver to an accept channel.
+namespace starpc
+
+/// serve runs a call for each conduit from accept until accept closes and its calls finish.
+/// It keeps one task for each call at the busiest moment, so an idle server holds only parked tasks.
+pub fn serve(accept: std.sync.Channel<Conduit>) needs { std.tasks.Tasks, Mux } {
+    // Hand calls to idle workers through one queue.
+    let queue = std.sync.Channel.unbounded<Conduit>()
+    let idle = std.sync.Atomic.new(0u64)
+
+    // Reserve an idle worker for each call, or start one when all are busy.
+    scope {
+        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while (try accept.recv()).ok() is .Some(conduit) {
+            if idle.load(.Acquire) > 0 {
+                let _ = idle.fetch_sub(1, .AcqRel)
+            } else {
+                workers.push_linear(fork { run_calls(queue, idle) })
+            }
+            enqueue(queue, move conduit)
+        }
+        std.sync.Channel.close(queue)
+        Vec.drain_with(move workers) { move worker => std.tasks.Task.join_ok(move worker) }
+    }
+
+    // The workers emptied the queue before they returned.
+    std.sync.Channel.close_drain(move queue) { move c => Conduit.close(move c) }
+}
+
+/// serve_call runs one call to completion and leaves closing the conduit to the caller.
+pub fn serve_call(conduit: Conduit) needs { std.tasks.Tasks, Mux } {
+    run_call(conduit.rx, conduit.tx)
+}
+
+/// run_call answers the call that opens on rx. A task may capture the channels but not a Conduit.
+priv fn run_call(rx: std.sync.Channel<Result<Packet, Error>>, tx: std.sync.Sink<Result<Packet, Error>>) needs { std.tasks.Tasks, Mux } {
+    // A stream that does not open with a valid start has no call to answer.
+    let first = try rx.recv()
+    let .Ok(.Ok(.CallStart(start))) = first else { return }
+    let CallStart { rpc_service, rpc_method, data, data_is_zero } = start
+
+    // Queue the message that came with the start ahead of any that follow.
+    let inbox = std.sync.Channel.unbounded<Result<Packet, Error>>()
+    if !data.is_empty() || data_is_zero {
+        let _ = inbox.send(.Ok(.CallData(CallData.from_message(move data))))
+    }
+
+    // Relay packets so that a cancellation reaches the method even while it is not reading.
+    scope {
+        let method = fork { run_method(rpc_service, rpc_method, inbox, rx, tx) }
+        relay(rx, inbox)
+        std.sync.Channel.close(inbox)
+        std.sync.Sink.close(tx)
+        std.tasks.Task.cancel(move method)
+    }
+    std.sync.Channel.release(move inbox)
+}
+
+/// run_calls serves queued calls until the queue closes and counts itself idle between them.
+priv fn run_calls(queue: std.sync.Channel<Conduit>, idle: std.sync.Atomic<u64>) needs { std.tasks.Tasks, Mux } {
+    while (try queue.recv()).ok() is .Some(conduit) {
+        serve_call(conduit)
+        Conduit.close(move conduit)
+        let _ = idle.fetch_add(1, .AcqRel)
+    }
+}
+
+/// enqueue sends conduit to the workers, or closes it when the queue has closed.
+priv fn enqueue(queue: std.sync.Channel<Conduit>, move conduit: Conduit) {
+    match queue.send(move conduit) {
+        .Ok(_) => (),
+        .Err(.Full { item }) => Conduit.close(move item),
+        .Err(.Closed { item }) => Conduit.close(move item),
+    }
+}
+
+/// run_method invokes the requested method and sends the call's outcome.
+priv fn run_method(
+    service_id: str,
+    method_id: str,
+    inbox: std.sync.Channel<Result<Packet, Error>>,
+    rx: std.sync.Channel<Result<Packet, Error>>,
+    tx: std.sync.Sink<Result<Packet, Error>>,
+) needs { Mux } {
+    // Give the method its own view of the call.
+    let stream = Stream { rx: inbox, tx, state: CallState {} }
+    let result = try Mux.invoke(service_id, method_id, move stream)
+
+    // Cancellation has its own packet, since an error text would lose its identity.
+    let outcome = match result {
+        .Ok(true) => Packet.CallData(CallData { complete: true }),
+        .Ok(false) => Packet.CallData(CallData.from_error(.Unimplemented)),
+        .Err(.Canceled) => Packet.CallCancel(true),
+        .Err(e) => Packet.CallData(CallData.from_error(e)),
+    }
+    let _ = tx.send(.Ok(move outcome))
+
+    // Closing the receiver ends the relay.
+    std.sync.Channel.close(rx)
+}
+
+/// relay forwards deliveries to inbox and returns when the call is canceled, fails or closes.
+priv fn relay(rx: std.sync.Channel<Result<Packet, Error>>, inbox: std.sync.Channel<Result<Packet, Error>>) {
+    while (try rx.recv()).ok() is .Some(delivery) {
+        let ended = delivery is .Err(_) | .Ok(.CallCancel(true))
+        let _ = inbox.send(move delivery)
+        if ended { return }
+    }
+}

@@ -1,0 +1,55 @@
+/// Client opens calls over a transport.
+namespace starpc
+
+/// Client opens one conduit for each call and hands the far end to a transport or to serve.
+/// A forked task cannot capture a client, but it can build its own from a shared dial sink.
+pub linear struct Client {
+    /// dial accepts the far end of each new call.
+    priv dial: std.sync.Sink<Conduit>
+    /// capacity is how many packets each direction of a call buffers, or zero for no limit.
+    priv capacity: u64
+}
+
+/// new returns a client whose calls go to dial and buffer capacity packets in each direction.
+pub fn Client.new(move dial: std.sync.Sink<Conduit>, capacity: u64) -> Client {
+    Client { dial: move dial, capacity }
+}
+
+/// close releases the client. Its open calls continue.
+pub fn Client.close(move c: Client) {
+    let Client { dial, capacity: _ } = move c
+    std.sync.Sink.release(move dial)
+}
+
+/// exec_call sends one request and waits for its response.
+pub fn Client.exec_call(c: Client, service_id: str, method_id: str, move request: Vec<u8>) -> Vec<u8> fails { Error } {
+    // One response settles a unary call, so the call closes without waiting for the server's completion.
+    let call = c.open_call(service_id, method_id, .Some(move request))?
+    call.close_send()
+    let response = try call.recv_one()
+    ClientCall.close(move call)
+
+    // Report the server's error or its message.
+    match move response {
+        .Ok(data) => data,
+        .Err(e) => fail e,
+    }
+}
+
+/// open_call starts a streaming call with an optional first message.
+pub fn Client.open_call(c: Client, service_id: str, method_id: str, move first: Option<Vec<u8>>) -> ClientCall fails { Error } {
+    // Offer the far end to the transport.
+    let (near, far) = Conduit.pair(c.capacity)
+    let refused = match c.dial.send(move far) {
+        .Ok(_) => false,
+        .Err(.Full { item }) => { Conduit.close(move item); true },
+        .Err(.Closed { item }) => { Conduit.close(move item); true },
+    }
+
+    // Start the call on the near end.
+    if refused {
+        Conduit.close(move near)
+        fail .ClosedBeforeCompletion
+    }
+    ClientCall.start(move near, service_id, method_id, move first)?
+}

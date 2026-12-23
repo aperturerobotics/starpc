@@ -1,0 +1,101 @@
+/// CallData carries one message, the end of a side's messages, or the call's error.
+namespace starpc
+
+/// CallData is a message or the completion of one side of a call.
+@derive(Eq, Show, std.Default)
+pub struct CallData {
+    /// data is the message.
+    pub data: Vec<u8> = []
+    /// data_is_zero marks an empty data as a present message.
+    pub data_is_zero: bool = false
+    /// complete ends the sender's half of the call.
+    pub complete: bool = false
+    /// error is the diagnostic text of a failed call and implies complete.
+    pub error: str = ""
+    /// error_code is the error's outermost identity, or zero, and implies complete when set.
+    pub error_code: i32 = 0
+    /// error_causes are the error's further identities, set only with error_code.
+    pub error_causes: Vec<i32> = []
+}
+
+/// from_message builds the packet body for one message, marking an empty one as present.
+pub fn CallData.from_message(move data: Vec<u8>) -> CallData {
+    let data_is_zero = data.is_empty()
+    CallData { data, data_is_zero }
+}
+
+/// from_error builds the completion that reports e with every identity it holds.
+pub fn CallData.from_error(e: Error) -> CallData {
+    let codes = e.codes()
+    let error_code = codes.get(0) ?? 0
+    let error_causes = if codes.len() > 1 { codes.view_of()[1..].to_vec() } else { [] }
+    CallData { complete: true, error: e.message(), error_code, error_causes }
+}
+
+/// validate rejects a body that carries neither a message nor a completion.
+pub fn CallData.validate(m: CallData) fails { Error } {
+    if !m.has_message() && !m.complete && !m.has_error() { fail .EmptyPacket }
+}
+
+/// has_message reports whether the body carries a message, which may be empty.
+pub fn CallData.has_message(m: CallData) -> bool {
+    !m.data.is_empty() || m.data_is_zero
+}
+
+/// has_error reports whether the body fails the call.
+pub fn CallData.has_error(m: CallData) -> bool {
+    !m.error.is_empty() || m.error_code != 0
+}
+
+/// to_error returns the failure the remote end reported.
+pub fn CallData.to_error(m: CallData) -> Error {
+    let codes: Vec<i32> = []
+    if m.error_code != 0 {
+        codes.push(m.error_code)
+        codes.append_copy(m.error_causes)
+    }
+    .Application { message: m.error.clone(), codes }
+}
+
+/// encoded_len returns the size of the encoded message.
+pub fn CallData.encoded_len(m: CallData) -> u64 {
+    // Size the message and completion fields.
+    let size = bytes_len(1, m.data.len()) + bool_len(2, m.data_is_zero) + bool_len(3, m.complete) + bytes_len(4, m.error.len())
+
+    // Size the identities, whose causes are packed.
+    if m.error_code != 0 { size += proto.size_tag(5) + proto.size_i32(m.error_code) }
+    size + bytes_len(6, causes_len(m.error_causes))
+}
+
+/// write appends the encoded message to w.
+pub fn CallData.write(m: CallData, mut w: proto.Writer) {
+    // Write the fields in number order, as every implementation does.
+    w.bytes(1, m.data)
+    w.bool(2, m.data_is_zero)
+    w.bool(3, m.complete)
+    w.string(4, m.error)
+    w.enum_i32(5, m.error_code)
+    w.packed_enum_i32(6, m.error_causes)
+}
+
+/// merge applies the fields that r reads from data.
+pub fn CallData.merge(mut m: CallData, mut r: proto.Reader, data: [u8]) fails { proto.Error } {
+    while r.next(data)? is .Some(f) {
+        match f.number() {
+            1 => m.data = r.bytes(data, f)?,
+            2 => m.data_is_zero = r.bool(data, f)?,
+            3 => m.complete = r.bool(data, f)?,
+            4 => m.error = r.string(data, f)?,
+            5 => m.error_code = r.enum_i32(data, f)?,
+            6 => r.read_repeated_enum_i32(data, f, mut m.error_causes)?,
+            _ => (),
+        }
+    }
+}
+
+/// causes_len returns the packed payload size of codes.
+priv fn causes_len(codes: [i32]) -> u64 {
+    let size: u64 = 0
+    for code in codes { size += proto.size_i32(code) }
+    size
+}

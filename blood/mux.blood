@@ -1,0 +1,16 @@
+/// Mux routes a call to the method that serves it.
+namespace starpc
+
+/// Mux dispatches calls by service and method.
+/// Each generated service layer wraps the Mux outside it and passes on the calls it does not serve,
+/// so a program registers services by listing their layers after Mux.Empty.
+pub shareable service Mux {
+    /// invoke runs the method and returns false when no service implements it.
+    fn invoke(service_id: str, method_id: str, move stream: Stream) -> bool fails { Error }
+}
+
+/// Empty serves no methods and ends the chain of service layers.
+pub layer Mux.Empty: Mux {
+    /// invoke always returns false.
+    fn invoke(_service_id: str, _method_id: str, move _stream: Stream) -> bool fails { Error } { false }
+}

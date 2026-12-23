@@ -1,0 +1,44 @@
+namespace starpc
+
+/// two_frames returns the frames of a message and a cancellation.
+priv fn two_frames() -> Vec<u8> fails { Error } {
+    let bytes = Packet.CallData(CallData.from_message([1, 2, 3])).encode_frame()?
+    bytes.append_copy(Packet.CallCancel(true).encode_frame()?)
+    bytes
+}
+
+/// feed_error returns the failure from decoding bytes as a whole stream.
+priv fn feed_error(bytes: [u8]) -> Option<Error> {
+    let decoder = FrameDecoder {}
+    let packets: Vec<Packet> = []
+    let fed = try decoder.feed(bytes, mut packets)
+    if fed is .Err(e) { return .Some(e.clone()) }
+    let finished = try decoder.finish()
+    finished.err()
+}
+
+test "one chunk may hold several frames" {
+    let decoder = FrameDecoder {}
+    let packets: Vec<Packet> = []
+    decoder.feed(two_frames()?, mut packets)?
+    decoder.finish()?
+    assert packets == [Packet.CallData(CallData.from_message([1, 2, 3])), Packet.CallCancel(true)]
+}
+
+test "a frame may arrive one byte at a time" {
+    let decoder = FrameDecoder {}
+    let packets: Vec<Packet> = []
+    for b in two_frames()? { decoder.feed([b], mut packets)? }
+    decoder.finish()?
+    assert packets.len() == 2
+}
+
+test "a bad length is rejected before its body arrives" {
+    assert feed_error(b"\x00\x00\x00\x00") == .Some(.ZeroLengthFrame)
+    assert feed_error(b"\x81\x96\x98\x00") == .Some(.MessageTooLarge)
+}
+
+test "a stream that ends inside a frame is truncated" {
+    assert feed_error(b"\x04\x00\x00\x00\x0a\x01") == .Some(.UnexpectedEof)
+    assert feed_error(b"\x04\x00") == .Some(.UnexpectedEof)
+}

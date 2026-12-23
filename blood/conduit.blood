@@ -1,0 +1,94 @@
+/// Conduit is one end of the bidirectional packet stream that carries a single call.
+namespace starpc
+
+/// Conduit owns one end of a packet stream.
+/// An .Err delivery reports a transport failure. Closing the channel reports that the peer closed.
+pub linear struct Conduit {
+    /// rx receives the peer's packets.
+    priv rx: std.sync.Channel<Result<Packet, Error>>
+    /// tx sends packets to the peer.
+    priv tx: std.sync.Sink<Result<Packet, Error>>
+}
+
+/// pair returns two connected ends that each buffer capacity packets, or any number when zero.
+pub fn Conduit.pair(capacity: u64) -> (Conduit, Conduit) {
+    // Give each end the channel it reads and a sink into the other's.
+    let near = std.sync.Channel.new<Result<Packet, Error>>(capacity)
+    let far = std.sync.Channel.new<Result<Packet, Error>>(capacity)
+    let to_near = near.sink()
+    let to_far = far.sink()
+    (Conduit { rx: move near, tx: move to_far }, Conduit { rx: move far, tx: move to_near })
+}
+
+/// close ends both directions, so the peer's sends fail and its reads finish.
+pub fn Conduit.close(move c: Conduit) {
+    let Conduit { rx, tx } = move c
+    std.sync.Channel.close(rx)
+    std.sync.Channel.release(move rx)
+    std.sync.Sink.release(move tx)
+}
+
+/// pump_frames connects the conduit to a byte stream until both directions end.
+/// It delivers the packets framed in chunks and sends one frame for each packet the peer writes.
+/// When the peer closes its end, it closes both byte channels.
+pub fn Conduit.pump_frames(c: Conduit, chunks: std.sync.Channel<Vec<u8>>, frames: std.sync.Sink<Vec<u8>>) needs { std.tasks.Tasks } {
+    pump(c.rx, c.tx, chunks, frames)
+}
+
+/// pump runs both directions at once. A task may capture the channels but not a Conduit.
+priv fn pump(
+    rx: std.sync.Channel<Result<Packet, Error>>,
+    tx: std.sync.Sink<Result<Packet, Error>>,
+    chunks: std.sync.Channel<Vec<u8>>,
+    frames: std.sync.Sink<Vec<u8>>,
+) needs { std.tasks.Tasks } {
+    scope {
+        let writer = fork { write_frames(rx, frames, chunks) }
+        read_frames(chunks, tx)
+        std.tasks.Task.join_ok(move writer)
+    }
+}
+
+/// read_frames delivers the packets framed in chunks and closes packets when the bytes end.
+priv fn read_frames(chunks: std.sync.Channel<Vec<u8>>, packets: std.sync.Sink<Result<Packet, Error>>) {
+    // Decode until the byte stream ends, fails or loses its reader.
+    let result = try decode_chunks(chunks, packets)
+    if result is .Err(e) { let _ = packets.send(.Err(e.clone())) }
+
+    // End both sides so neither waits for the other.
+    std.sync.Channel.close(chunks)
+    std.sync.Sink.close(packets)
+}
+
+/// decode_chunks sends each decoded packet and fails on a malformed or truncated frame.
+priv fn decode_chunks(chunks: std.sync.Channel<Vec<u8>>, packets: std.sync.Sink<Result<Packet, Error>>) fails { Error } {
+    // Forward the packets each chunk completes, including those before a bad frame.
+    let decoder = FrameDecoder {}
+    while (try chunks.recv()).ok() is .Some(chunk) {
+        let ready: Vec<Packet> = []
+        let result = try decoder.feed(chunk, mut ready)
+        for packet in move ready {
+            if packets.send(.Ok(move packet)) is .Err(_) { return }
+        }
+        if result is .Err(e) { fail e.clone() }
+    }
+
+    // A stream that ends inside a frame lost data.
+    decoder.finish()?
+}
+
+/// write_frames encodes packets into frames and closes the whole byte stream when the packets end.
+priv fn write_frames(packets: std.sync.Channel<Result<Packet, Error>>, frames: std.sync.Sink<Vec<u8>>, chunks: std.sync.Channel<Vec<u8>>) {
+    // Stop at a local failure, which has no encoding, or when the byte stream closes.
+    while (try packets.recv()).ok() is .Some(delivery) {
+        let .Ok(packet) = delivery else { break }
+        let encoded = try packet.encode_frame()
+        let .Ok(frame) = encoded else { break }
+        if frames.send(move frame) is .Err(_) { break }
+    }
+
+    // A closed conduit has finished its call, so stop the reader as well.
+    std.sync.Channel.close(packets)
+    std.sync.Sink.close(frames)
+    std.sync.Channel.close(chunks)
+}

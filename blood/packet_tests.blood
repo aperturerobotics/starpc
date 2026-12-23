@@ -1,0 +1,53 @@
+namespace starpc
+
+/// decode_error returns the failure from decoding data, or .None when it decodes.
+priv fn decode_error(data: [u8]) -> Option<Error> {
+    let result = try Packet.decode(data)
+    result.err()
+}
+
+test "a packet without a known body is rejected" {
+    assert decode_error([]) == .Some(.UnrecognizedPacket)
+    assert decode_error(b"\x20\x01") == .Some(.UnrecognizedPacket)
+}
+
+test "a truncated packet is an invalid message" {
+    assert decode_error(b"\x0a\x01\xff") == .Some(.InvalidMessage)
+}
+
+test "a call start requires a method and a service" {
+    let no_method = Packet.CallStart(CallStart { rpc_service: "svc" })
+    let no_service = Packet.CallStart(CallStart { rpc_method: "method" })
+    assert decode_error(no_method.encode()) == .Some(.EmptyMethodId)
+    assert decode_error(no_service.encode()) == .Some(.EmptyServiceId)
+}
+
+test "call data must carry a message, a completion or an error" {
+    assert decode_error(Packet.CallData(CallData {}).encode()) == .Some(.EmptyPacket)
+    assert decode_error(Packet.CallData(CallData { data_is_zero: true }).encode()).is_none()
+    assert decode_error(Packet.CallData(CallData { complete: true }).encode()).is_none()
+    assert decode_error(Packet.CallData(CallData { error_code: 1 }).encode()).is_none()
+}
+
+test "a repeated body merges and a different body replaces it" {
+    let merged = Packet.CallStart(CallStart { rpc_service: "a", rpc_method: "m" }).encode()
+    merged.append_copy(Packet.CallStart(CallStart { rpc_service: "b" }).encode())
+    assert Packet.decode(merged)? == .CallStart(CallStart { rpc_service: "b", rpc_method: "m" })
+    merged.append_copy(Packet.CallCancel(true).encode())
+    assert Packet.decode(merged)? == .CallCancel(true)
+}
+
+test "an error keeps its text and every identity" {
+    let sent = Error.Application { message: "lost", codes: [CODE_RESET, 1024, 2048] }
+    let packet = Packet.CallData(CallData.from_error(sent))
+    let .CallData(received) = Packet.decode(packet.encode())? else { fail Error.UnrecognizedPacket }
+    assert received.complete
+    assert received.to_error() == sent
+    assert received.to_error().has_code(2048)
+}
+
+test "a built-in error is recognized by code after crossing the wire" {
+    let received = CallData.from_error(.ClosedBeforeCompletion).to_error()
+    assert received.has_code(CODE_CLOSED_BEFORE_COMPLETION)
+    assert received.message() == Error.ClosedBeforeCompletion.message()
+}

@@ -1,0 +1,89 @@
+/// CallState is the protocol state of one end of a call, shared by clients and servers.
+namespace starpc
+
+/// Verdict is what the remote end has said about the outcome of its half of the call.
+@derive(Eq, Show)
+pub enum Verdict {
+    /// Open means more messages may arrive.
+    Open
+    /// Completed means the remote end finished without an error.
+    Completed
+    /// Failed means the call ended with an error.
+    Failed(Error)
+}
+
+/// CallState tracks which halves of a call have ended.
+pub struct CallState {
+    /// verdict is the remote end's outcome, which the first terminal event settles.
+    priv verdict: Verdict = .Open
+    /// local_completed is whether this end may send no more messages.
+    priv local_completed: bool = false
+}
+
+/// accept applies one packet and returns the message it carries.
+/// Once the call has a verdict it ignores every packet.
+pub fn CallState.accept(mut s: CallState, move packet: Packet) -> Option<Vec<u8>> {
+    // The first terminal event decides the call.
+    if s.verdict != .Open { return .None }
+
+    // Settle the verdict after taking the message that came with it.
+    match move packet {
+        .CallStart(_) => {
+            s.verdict = .Failed(.DuplicateStart)
+            .None
+        },
+        .CallCancel(cancel) => {
+            if cancel { s.verdict = .Failed(.Canceled) }
+            .None
+        },
+        .CallData(m) => {
+            if m.has_error() {
+                s.verdict = .Failed(m.to_error())
+            } else if m.complete {
+                s.verdict = .Completed
+            }
+            if m.has_message() { .Some(move m.data) } else { .None }
+        },
+    }
+}
+
+/// recv waits for the next message, or returns .None once the remote end completed.
+pub fn CallState.recv(mut s: CallState, rx: std.sync.Channel<Result<Packet, Error>>) -> Option<Vec<u8>> fails { Error } {
+    loop {
+        match s.verdict {
+            .Open => (),
+            .Completed => return .None,
+            .Failed(e) => fail e.clone(),
+        }
+        let delivery = try rx.recv()
+        match move delivery {
+            .Ok(.Ok(packet)) => {
+                let message = s.accept(move packet)
+                if message.is_some() { return message }
+            },
+            .Ok(.Err(e)) => s.verdict = .Failed(move e),
+            .Err(_) => s.verdict = .Failed(.ClosedBeforeCompletion),
+        }
+    }
+}
+
+/// send sends one message and fails with Canceled when the peer has gone.
+pub fn CallState.send(s: CallState, tx: std.sync.Sink<Result<Packet, Error>>, move data: Vec<u8>) fails { Error } {
+    // Refuse a message after this end completed.
+    if s.local_completed { fail .Completed }
+
+    // Refuse an oversized packet here, where the caller can still report it.
+    let packet = Packet.CallData(CallData.from_message(move data))
+    if packet.encoded_len() > MAX_MESSAGE_SIZE { fail .MessageTooLarge }
+
+    // A closed sink means that the call ended.
+    if tx.send(.Ok(move packet)) is .Err(_) { fail .Canceled }
+}
+
+/// close_send ends this side's messages. Repeating it does nothing.
+/// When the call has already ended, recv still reports the outcome.
+pub fn CallState.close_send(mut s: CallState, tx: std.sync.Sink<Result<Packet, Error>>) {
+    if s.local_completed { return }
+    s.local_completed = true
+    let _ = tx.send(.Ok(.CallData(CallData { complete: true })))
+}
