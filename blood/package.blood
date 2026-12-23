@@ -1,0 +1,2 @@
+/// starpc streams Protobuf RPC calls over any transport that opens packet streams.
+Package { name: "starpc", deps: [Dep { name: "proto", source: .Blood, caps: [] }] }

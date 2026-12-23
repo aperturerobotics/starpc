@@ -1,0 +1,125 @@
+/// The pipe program carries one Echoer call over framed packets on stdin and stdout.
+namespace echo
+
+/// main serves one call, or makes one when its arguments are client and a method name.
+/// It returns 1 when a call it makes fails.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, starpc.Mux.Empty, EchoerMux, EchoServer(std.time.millis(10)) } {
+        let args = std.os.args()
+        if args.len() == 2 && args[0] == "client" {
+            return if call_pipe(args[1]) { 0 } else { 1 }
+        }
+        serve_pipe()
+        0
+    }
+}
+
+/// serve_pipe answers the call that arrives on stdin.
+priv fn serve_pipe() needs { std.sys.Stdio, std.tasks.Tasks, starpc.Mux } {
+    // Queue both ends of one conduit, since a task cannot capture them.
+    let (transport_end, server_end) = starpc.Conduit.pair(0)
+    let transport = std.sync.Channel.unbounded<starpc.Conduit>()
+    let accept = std.sync.Channel.unbounded<starpc.Conduit>()
+    offer(transport, move transport_end)
+    offer(accept, move server_end)
+    std.sync.Channel.close(accept)
+
+    // Serve the call while the transport blocks on the pipes.
+    scope {
+        let pipes = fork { carry_stdio(transport) }
+        starpc.serve(accept)
+        std.tasks.Task.join_ok(move pipes)
+    }
+    release_conduits(move transport)
+    release_conduits(move accept)
+}
+
+/// call_pipe exercises method_id on the server at the other end of the pipes.
+priv fn call_pipe(method_id: str) -> bool needs { std.sys.Stdio, std.tasks.Tasks } {
+    // The transport carries the only conduit that the client dials.
+    let dialed = std.sync.Channel.unbounded<starpc.Conduit>()
+    let client = starpc.Client.new(dialed.sink(), 0)
+    let passed = scope {
+        let pipes = fork { carry_stdio(dialed) }
+        let result = try exercise(client, method_id)
+        std.sync.Channel.close(dialed)
+        std.tasks.Task.join_ok(move pipes)
+        result is .Ok(true)
+    }
+
+    // Release the client after the transport has finished.
+    starpc.Client.close(move client)
+    release_conduits(move dialed)
+    passed
+}
+
+/// carry_stdio pumps the first conduit from conduits over stdin and stdout until both end.
+priv fn carry_stdio(conduits: std.sync.Channel<starpc.Conduit>) needs { std.sys.Stdio, std.tasks.Tasks } {
+    // Block on each pipe in its own task.
+    let chunks = std.sync.Channel.unbounded<Vec<u8>>()
+    let frames = std.sync.Channel.unbounded<Vec<u8>>()
+    let frame_sink = frames.sink()
+    scope {
+        let reader = fork { read_stdin(chunks) }
+        let writer = fork { write_stdout(frames) }
+        pump_one(conduits, chunks, frame_sink)
+        std.tasks.Task.join_ok(move writer)
+        std.tasks.Task.join_ok(move reader)
+    }
+
+    // Release the channels once no task uses them.
+    std.sync.Sink.release(move frame_sink)
+    std.sync.Channel.release(move frames)
+    std.sync.Channel.release(move chunks)
+}
+
+/// read_stdin sends each chunk of stdin and closes chunks at its end.
+priv fn read_stdin(chunks: std.sync.Channel<Vec<u8>>) needs { std.sys.Stdio } {
+    let buffer = std.bytes.Bytes.new()
+    loop {
+        buffer.clear()
+        let read = try std.sys.Stdio.read_in(mut buffer)
+        if read is .Err(_) | .Ok(0) { break }
+        let _ = chunks.send(buffer.view_of().to_vec())
+    }
+    std.sync.Channel.close(chunks)
+}
+
+/// write_stdout writes each frame until frames closes or stdout fails.
+priv fn write_stdout(frames: std.sync.Channel<Vec<u8>>) needs { std.sys.Stdio } {
+    while (try frames.recv()).ok() is .Some(frame) {
+        let written = try std.sys.Stdio.write_out(frame)
+        if written.is_err() { break }
+    }
+    std.sync.Channel.close(frames)
+}
+
+/// pump_one pumps the next conduit from conduits, and closes frames when there is none.
+priv fn pump_one(
+    conduits: std.sync.Channel<starpc.Conduit>,
+    chunks: std.sync.Channel<Vec<u8>>,
+    frames: std.sync.Sink<Vec<u8>>,
+) needs { std.tasks.Tasks } {
+    let received = try conduits.recv()
+    match move received {
+        .Ok(conduit) => {
+            conduit.pump_frames(chunks, frames)
+            starpc.Conduit.close(move conduit)
+        },
+        .Err(_) => std.sync.Sink.close(frames),
+    }
+}
+
+/// offer sends conduit to queue, or closes it when the queue has closed.
+priv fn offer(queue: std.sync.Channel<starpc.Conduit>, move conduit: starpc.Conduit) {
+    match queue.send(move conduit) {
+        .Ok(_) => (),
+        .Err(.Full { item }) => starpc.Conduit.close(move item),
+        .Err(.Closed { item }) => starpc.Conduit.close(move item),
+    }
+}
+
+/// release_conduits closes any conduit that no task took.
+priv fn release_conduits(move queue: std.sync.Channel<starpc.Conduit>) {
+    std.sync.Channel.close_drain(move queue) { move c => starpc.Conduit.close(move c) }
+}

@@ -1,0 +1,8 @@
+/// echo implements the Echoer service with generated bindings, for tests and interoperation.
+Package {
+    name: "echo"
+    deps: [
+        Dep { name: "proto", source: .Blood, caps: [] }
+        Dep { name: "starpc", source: .Path { path: ".." }, caps: [.Scheduler] }
+    ]
+}

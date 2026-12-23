@@ -1,0 +1,34 @@
+/// Stream is the server's side of a call, passed to the method that handles it.
+namespace starpc
+
+/// Stream exchanges encoded messages with the client of one call.
+/// The server completes the call when the method returns.
+pub struct Stream {
+    /// rx delivers the client's packets.
+    priv rx: view std.sync.Channel<Result<Packet, Error>>
+    /// tx sends packets to the client.
+    priv tx: view std.sync.Sink<Result<Packet, Error>>
+    /// state is the call's protocol state.
+    priv state: CallState
+}
+
+/// recv waits for the next message, or returns .None once the client completed.
+pub fn Stream.recv(mut s: Stream) -> Option<Vec<u8>> fails { Error } {
+    s.state.recv(s.rx)?
+}
+
+/// recv_one waits for a required message and fails with EndOfStream when there is none.
+pub fn Stream.recv_one(mut s: Stream) -> Vec<u8> fails { Error } {
+    let .Some(data) = s.state.recv(s.rx)? else { fail .EndOfStream }
+    data
+}
+
+/// send sends one message and fails with Canceled when the call was canceled.
+pub fn Stream.send(s: Stream, move data: Vec<u8>) fails { Error } {
+    s.state.send(s.tx, move data)?
+}
+
+/// close_send ends the server's messages before the method returns.
+pub fn Stream.close_send(mut s: Stream) {
+    s.state.close_send(s.tx)
+}

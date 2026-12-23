@@ -1,0 +1,46 @@
+namespace starpc
+
+/// data_packet returns a packet that carries bytes.
+priv fn data_packet(move bytes: Vec<u8>) -> Packet {
+    .CallData(CallData.from_message(move bytes))
+}
+
+test "a completion may carry the last message" {
+    let state = CallState {}
+    assert state.accept(.CallData(CallData { data: [7], complete: true })) == .Some([7])
+    assert state.verdict == .Completed
+}
+
+test "an empty message is still a message" {
+    let state = CallState {}
+    assert state.accept(data_packet([])) == .Some([])
+    assert state.verdict == .Open
+}
+
+test "the first verdict is final" {
+    let state = CallState {}
+    assert state.accept(.CallData(CallData { complete: true })).is_none()
+    assert state.accept(data_packet([1])).is_none()
+    assert state.accept(.CallCancel(true)).is_none()
+    assert state.verdict == .Completed
+}
+
+test "a false cancellation is ignored and a true one ends the call" {
+    let state = CallState {}
+    assert state.accept(.CallCancel(false)).is_none()
+    assert state.verdict == .Open
+    assert state.accept(.CallCancel(true)).is_none()
+    assert state.verdict == .Failed(.Canceled)
+}
+
+test "an error code without text fails the call" {
+    let state = CallState {}
+    assert state.accept(.CallData(CallData { error_code: CODE_RESET })).is_none()
+    assert state.verdict == .Failed(.Application { message: "", codes: [CODE_RESET] })
+}
+
+test "a second start breaks the protocol" {
+    let state = CallState {}
+    assert state.accept(.CallStart(CallStart { rpc_service: "s", rpc_method: "m" })).is_none()
+    assert state.verdict == .Failed(.DuplicateStart)
+}

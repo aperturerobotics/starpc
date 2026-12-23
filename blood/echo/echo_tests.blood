@@ -1,0 +1,135 @@
+namespace echo
+
+/// INTERVAL is the wait between streamed responses, in virtual time.
+priv const INTERVAL: std.time.Duration = std.time.millis(200)
+
+/// run_client exercises every method over calls that accept receives, then stops the server.
+/// It returns the first method that gave a wrong response, or .None.
+priv fn run_client(accept: std.sync.Channel<starpc.Conduit>, capacity: u64) -> Option<str> fails { starpc.Error } {
+    let client = starpc.Client.new(accept.sink(), capacity)
+    let result = try first_wrong(client)
+    starpc.Client.close(move client)
+    std.sync.Channel.close(accept)
+    match move result { .Ok(wrong) => wrong, .Err(e) => fail e }
+}
+
+/// first_wrong exercises each method in turn and returns the first that gave a wrong response.
+priv fn first_wrong(client: starpc.Client) -> Option<str> fails { starpc.Error } {
+    for method_id in CLIENT_METHODS {
+        if !exercise(client, method_id)? { return .Some(method_id.clone()) }
+    }
+    .None
+}
+
+test "every shape of call works in memory" (seed: u64) {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, starpc.Mux.Empty, EchoerMux, EchoServer(INTERVAL) } {
+        let accept = std.sync.Channel.unbounded<starpc.Conduit>()
+        scope {
+            let server = fork { starpc.serve(accept) }
+            let wrong = try run_client(accept, seed % 3)
+            std.tasks.Task.join_ok(move server)
+            assert wrong == .Ok(.None)
+        }
+        release_conduits(move accept)
+    }
+}
+
+/// carry connects each dialed call to accept through framed bytes, as a network stream would.
+priv fn carry(dialed: std.sync.Channel<starpc.Conduit>, accept: std.sync.Channel<starpc.Conduit>) needs { std.tasks.Tasks } {
+    while (try dialed.recv()).ok() is .Some(client_end) {
+        // Offer the server one end of its own conduit.
+        let (transport_end, server_end) = starpc.Conduit.pair(0)
+        offer(accept, move server_end)
+
+        // Give each direction a byte channel.
+        let requests = std.sync.Channel.unbounded<Vec<u8>>()
+        let responses = std.sync.Channel.unbounded<Vec<u8>>()
+        let request_sink = requests.sink()
+        let response_sink = responses.sink()
+
+        // Pump both ends until the call finishes.
+        let handoff = std.sync.Channel.unbounded<starpc.Conduit>()
+        offer(handoff, move transport_end)
+        scope {
+            let pump = fork { pump_one(handoff, requests, response_sink) }
+            client_end.pump_frames(responses, request_sink)
+            std.tasks.Task.join_ok(move pump)
+        }
+
+        // Release the stream before carrying the next call.
+        starpc.Conduit.close(move client_end)
+        release_conduits(move handoff)
+        std.sync.Sink.release(move request_sink)
+        std.sync.Sink.release(move response_sink)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move responses)
+    }
+    std.sync.Channel.close(accept)
+}
+
+test "every shape of call works over framed bytes" (seed: u64) {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, starpc.Mux.Empty, EchoerMux, EchoServer(INTERVAL) } {
+        let dialed = std.sync.Channel.unbounded<starpc.Conduit>()
+        let accept = std.sync.Channel.unbounded<starpc.Conduit>()
+        scope {
+            let server = fork { starpc.serve(accept) }
+            let transport = fork { carry(dialed, accept) }
+            let wrong = try run_client(dialed, seed % 3)
+            std.tasks.Task.join_ok(move transport)
+            std.tasks.Task.join_ok(move server)
+            assert wrong == .Ok(.None)
+        }
+        release_conduits(move dialed)
+        release_conduits(move accept)
+    }
+}
+
+/// bidi_failure sends the request that EchoBidiStream refuses and returns how the call ended after the greeting.
+priv fn bidi_failure(client: starpc.Client) -> Option<EchoMsg> fails { starpc.Error } {
+    let call = EchoerClient.new(client).echo_bidi_stream()?
+    defer EchoerEchoBidiStreamCall.close(move call)
+    call.send(EchoMsg {})?
+    let _ = call.recv()?
+    call.recv()?
+}
+
+test "a handler error reaches the client after its messages" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, starpc.Mux.Empty, EchoerMux, EchoServer(INTERVAL) } {
+        let accept = std.sync.Channel.unbounded<starpc.Conduit>()
+        let client = starpc.Client.new(accept.sink(), 0)
+        scope {
+            let server = fork { starpc.serve(accept) }
+            let failure = try bidi_failure(client)
+            std.sync.Channel.close(accept)
+            std.tasks.Task.join_ok(move server)
+            assert failure == .Err(starpc.Error.from_message("got message with empty body"))
+        }
+        starpc.Client.close(move client)
+        release_conduits(move accept)
+    }
+}
+
+/// first_response reads one response of a server stream and closes the call.
+priv fn first_response(client: starpc.Client) -> Option<EchoMsg> fails { starpc.Error } {
+    let call = EchoerClient.new(client).echo_server_stream(EchoMsg { body: "x" })?
+    defer EchoerEchoServerStreamCall.close(move call)
+    call.recv()?
+}
+
+test "closing a call early stops the server stream" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, starpc.Mux.Empty, EchoerMux, EchoServer(std.time.seconds(3600)) } {
+        let accept = std.sync.Channel.unbounded<starpc.Conduit>()
+        let client = starpc.Client.new(accept.sink(), 0)
+        let before = std.sys.Clock.now()
+        scope {
+            let server = fork { starpc.serve(accept) }
+            let first = try first_response(client)
+            std.sync.Channel.close(accept)
+            std.tasks.Task.join_ok(move server)
+            assert first is .Ok(.Some(_))
+        }
+        assert std.sys.Clock.now() - before < 3_600_000_000_000
+        starpc.Client.close(move client)
+        release_conduits(move accept)
+    }
+}

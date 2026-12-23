@@ -1,0 +1,57 @@
+/// CallStart opens a call and may carry its first message.
+namespace starpc
+
+/// CallStart names the method to call and may carry the first message.
+@derive(Eq, Show, std.Default)
+pub struct CallStart {
+    /// rpc_service is the service to contact.
+    pub rpc_service: str = ""
+    /// rpc_method is the method to call.
+    pub rpc_method: str = ""
+    /// data is the request or the first message of the stream.
+    pub data: Vec<u8> = []
+    /// data_is_zero marks an empty data as a present message.
+    pub data_is_zero: bool = false
+}
+
+/// validate requires both identifiers before a server dispatches the call.
+pub fn CallStart.validate(m: CallStart) fails { Error } {
+    if m.rpc_method.is_empty() { fail .EmptyMethodId }
+    if m.rpc_service.is_empty() { fail .EmptyServiceId }
+}
+
+/// encoded_len returns the size of the encoded message.
+pub fn CallStart.encoded_len(m: CallStart) -> u64 {
+    bytes_len(1, m.rpc_service.len()) + bytes_len(2, m.rpc_method.len()) + bytes_len(3, m.data.len()) + bool_len(4, m.data_is_zero)
+}
+
+/// write appends the encoded message to w.
+pub fn CallStart.write(m: CallStart, mut w: proto.Writer) {
+    w.string(1, m.rpc_service)
+    w.string(2, m.rpc_method)
+    w.bytes(3, m.data)
+    w.bool(4, m.data_is_zero)
+}
+
+/// merge applies the fields that r reads from data.
+pub fn CallStart.merge(mut m: CallStart, mut r: proto.Reader, data: [u8]) fails { proto.Error } {
+    while r.next(data)? is .Some(f) {
+        match f.number() {
+            1 => m.rpc_service = r.string(data, f)?,
+            2 => m.rpc_method = r.string(data, f)?,
+            3 => m.data = r.bytes(data, f)?,
+            4 => m.data_is_zero = r.bool(data, f)?,
+            _ => (),
+        }
+    }
+}
+
+/// bytes_len returns the encoded size of a length-delimited field, which is omitted when empty.
+priv fn bytes_len(field: u32, len: u64) -> u64 {
+    if len == 0 { 0 } else { proto.size_ld(field, len) }
+}
+
+/// bool_len returns the encoded size of a bool field, which is omitted when false.
+priv fn bool_len(field: u32, value: bool) -> u64 {
+    if value { proto.size_tag(field) + 1 } else { 0 }
+}

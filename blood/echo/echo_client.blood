@@ -1,0 +1,61 @@
+/// The echo client exercises each method that EchoServer or its Go counterpart serves.
+namespace echo
+
+/// CLIENT_METHODS are the methods that exercise accepts.
+pub const CLIENT_METHODS: [str; 5] = ["Echo", "EchoServerStream", "EchoClientStream", "EchoBidiStream", "DoNothing"]
+
+/// exercise makes one call to method_id and returns whether every response was right.
+pub fn exercise(client: starpc.Client, method_id: str) -> bool fails { starpc.Error } {
+    let echoer = EchoerClient.new(client)
+    match method_id {
+        "Echo" => echoer.echo(EchoMsg { body: "hello" })?.body == "hello",
+        "EchoServerStream" => server_stream(echoer)?,
+        "EchoClientStream" => client_stream(echoer)?,
+        "EchoBidiStream" => bidi_stream(echoer)?,
+        "DoNothing" => echoer.do_nothing(google.protobuf.Empty {})?.unknown.is_empty(),
+        _ => false,
+    }
+}
+
+/// server_stream reads every response of one EchoServerStream call.
+priv fn server_stream(echoer: EchoerClient) -> bool fails { starpc.Error } {
+    // Release the call however it ends.
+    let call = echoer.echo_server_stream(EchoMsg { body: "again" })?
+    defer EchoerEchoServerStreamCall.close(move call)
+
+    // Expect the same response each time.
+    let count: u64 = 0
+    while call.recv()? is .Some(response) {
+        if response.body != "again" { return false }
+        count += 1
+    }
+    count == RESPONSE_COUNT
+}
+
+/// client_stream sends one EchoClientStream request and reads the only response.
+priv fn client_stream(echoer: EchoerClient) -> bool fails { starpc.Error } {
+    let call = echoer.echo_client_stream()?
+    let sent = try call.send(EchoMsg { body: "upload" })
+    let response = EchoerEchoClientStreamCall.close_and_recv(move call)?
+    sent.is_ok() && response.body == "upload"
+}
+
+/// bidi_stream alternates requests and responses on one EchoBidiStream call.
+priv fn bidi_stream(echoer: EchoerClient) -> bool fails { starpc.Error } {
+    // The server speaks first.
+    let call = echoer.echo_bidi_stream()?
+    defer EchoerEchoBidiStreamCall.close(move call)
+    let greeting = call.recv()?
+    if !(greeting is .Some(m) && m.body == "hello from server") { return false }
+
+    // Wait for each response before the next request.
+    for body in ["one", "two"] {
+        call.send(EchoMsg { body: body.clone() })?
+        let response = call.recv()?
+        if !(response is .Some(m) && m.body == body) { return false }
+    }
+
+    // The server completes after the client does.
+    call.close_send()
+    call.recv()?.is_none()
+}

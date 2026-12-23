@@ -1,0 +1,69 @@
+/// ClientCall is the client's side of a call.
+namespace starpc
+
+/// ClientCall exchanges encoded messages with the server of one call.
+pub linear struct ClientCall {
+    /// conduit is the client's end of the packet stream.
+    priv conduit: Conduit
+    /// state is the call's protocol state.
+    priv state: CallState
+}
+
+/// start opens the call on conduit with an optional first message.
+pub fn ClientCall.start(move conduit: Conduit, service_id: str, method_id: str, move first: Option<Vec<u8>>) -> ClientCall fails { Error } {
+    // Describe the call, marking an empty first message as present.
+    let start = CallStart { rpc_service: service_id.clone(), rpc_method: method_id.clone() }
+    if first is .Some(data) {
+        start.data_is_zero = data.is_empty()
+        start.data = move data
+    }
+
+    // Send the start, and release the conduit when it cannot be sent.
+    let sent = try send_start(conduit, move start)
+    if sent is .Err(e) {
+        Conduit.close(move conduit)
+        fail e.clone()
+    }
+    ClientCall { conduit: move conduit, state: CallState {} }
+}
+
+/// recv waits for the next message, or returns .None once the server completed.
+pub fn ClientCall.recv(mut c: ClientCall) -> Option<Vec<u8>> fails { Error } {
+    c.state.recv(c.conduit.rx)?
+}
+
+/// recv_one waits for a required message and fails with EndOfStream when there is none.
+pub fn ClientCall.recv_one(mut c: ClientCall) -> Vec<u8> fails { Error } {
+    let .Some(data) = c.state.recv(c.conduit.rx)? else { fail .EndOfStream }
+    data
+}
+
+/// send sends one message. After Canceled, recv reports how the call ended.
+pub fn ClientCall.send(c: ClientCall, move data: Vec<u8>) fails { Error } {
+    c.state.send(c.conduit.tx, move data)?
+}
+
+/// close_send ends the client's messages and leaves the server's readable.
+pub fn ClientCall.close_send(mut c: ClientCall) {
+    c.state.close_send(c.conduit.tx)
+}
+
+/// canceler returns a handle that another task can use to cancel the call.
+pub fn ClientCall.canceler(c: ClientCall) -> Canceler {
+    Canceler { local: c.conduit.rx.sink(), remote: std.sync.Sink.share(c.conduit.tx) }
+}
+
+/// close releases the call, canceling it when the client had not completed.
+pub fn ClientCall.close(move c: ClientCall) {
+    let ClientCall { conduit, state } = move c
+    if !state.local_completed { let _ = conduit.tx.send(.Ok(.CallCancel(true))) }
+    Conduit.close(move conduit)
+}
+
+/// send_start validates and sends the packet that opens a call.
+priv fn send_start(conduit: Conduit, move start: CallStart) fails { Error } {
+    start.validate()?
+    let packet = Packet.CallStart(move start)
+    if packet.encoded_len() > MAX_MESSAGE_SIZE { fail .MessageTooLarge }
+    if conduit.tx.send(.Ok(move packet)) is .Err(_) { fail .ClosedBeforeCompletion }
+}

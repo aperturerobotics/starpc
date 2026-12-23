@@ -27,7 +27,7 @@
 
 ## Features
 
-- Full [Proto3 services] support for TypeScript, Go, and Rust
+- Full [Proto3 services] support for TypeScript, Go, Rust, and Blood
 - Bidirectional streaming in browsers via WebSocket or WebRTC
 - Built on libp2p streams with [@chainsafe/libp2p-yamux]
 - Efficient multiplexing of RPCs over single connections
@@ -49,6 +49,7 @@
 - [Getting Started with TypeScript](./GET_STARTED_TYPESCRIPT.md)
 - [Getting Started with Go](./GET_STARTED_GO.md)
 - [Getting Started with Rust](./GET_STARTED_RUST.md)
+- [Getting Started with Blood](./GET_STARTED_BLOOD.md)
 
 ## Installation
 

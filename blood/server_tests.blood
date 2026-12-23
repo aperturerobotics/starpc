@@ -1,0 +1,192 @@
+namespace starpc
+
+/// PROBE_SERVICE is the service that ProbeMux serves.
+priv const PROBE_SERVICE: str = "test.Probe"
+
+/// ProbeMux serves methods that end calls in each way a method can.
+priv layer ProbeMux: Mux needs { Mux, std.tasks.Tasks } {
+    /// invoke runs the probe that method_id names.
+    fn invoke(service_id: str, method_id: str, move stream: Stream) -> bool fails { Error } {
+        if service_id != PROBE_SERVICE { return Mux.invoke(service_id, method_id, move stream)? }
+        match method_id {
+            "Echo" => {
+                while stream.recv()? is .Some(data) { stream.send(move data)? }
+                true
+            },
+            "Fail" => fail Error.from_code("no such key", 1024),
+            "Cancel" => fail Error.Canceled,
+            "Reset" => fail Error.Reset,
+            "Silent" => true,
+            "Sleep" => {
+                // Report the interruption, which only a canceled task can reach before the test ends.
+                stream.send([1])?
+                let slept = try std.tasks.sleep(std.time.seconds(3600))
+                if slept is .Err(_) { fail Error.Canceled }
+                fail Error.from_message("sleep was not interrupted")
+            },
+            "Flood" => {
+                // Send far more than the client buffers, so that the method blocks.
+                for _ in 0..100 { stream.send([1])? }
+                true
+            },
+            "SendAfterClose" => {
+                stream.close_send()
+                stream.send([1])?
+                true
+            },
+            _ => false,
+        }
+    }
+}
+
+/// call_error makes a unary call and returns its failure.
+priv fn call_error(dial: std.sync.Sink<Conduit>, service_id: str, method_id: str) -> Option<Error> {
+    let client = Client.new(std.sync.Sink.share(dial), 0)
+    let result = try client.exec_call(service_id, method_id, [1])
+    Client.close(move client)
+    result.err()
+}
+
+/// release_accept closes any conduit that no server took.
+priv fn release_accept(move accept: std.sync.Channel<Conduit>) {
+    std.sync.Channel.close_drain(move accept) { move c => Conduit.close(move c) }
+}
+
+test "each outcome of a method reaches the client" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Mux.Empty, ProbeMux } {
+        let accept = std.sync.Channel.unbounded<Conduit>()
+        let dial = accept.sink()
+        scope {
+            let server = fork { serve(accept) }
+            assert call_error(dial, PROBE_SERVICE, "Echo").is_none()
+            assert call_error(dial, PROBE_SERVICE, "Fail") == .Some(Error.from_code("no such key", 1024))
+            assert call_error(dial, PROBE_SERVICE, "Cancel") == .Some(.Canceled)
+            assert call_error(dial, PROBE_SERVICE, "Silent") == .Some(.EndOfStream)
+            assert call_error(dial, PROBE_SERVICE, "Reset") == .Some(Error.from_code("stream reset", CODE_RESET))
+            assert call_error(dial, PROBE_SERVICE, "SendAfterClose") == .Some(.EndOfStream)
+            assert call_error(dial, PROBE_SERVICE, "Missing") == .Some(Error.from_message("unimplemented"))
+            assert call_error(dial, "test.Other", "Echo") == .Some(Error.from_message("unimplemented"))
+            assert call_error(dial, "", "Echo") == .Some(.EmptyServiceId)
+            std.sync.Channel.close(accept)
+            std.tasks.Task.join_ok(move server)
+        }
+        std.sync.Sink.release(move dial)
+        release_accept(move accept)
+    }
+}
+
+test "a cancellation interrupts a method that is not reading" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Mux.Empty, ProbeMux } {
+        let (near, far) = Conduit.pair(0)
+        let start = Packet.CallStart(CallStart { rpc_service: PROBE_SERVICE, rpc_method: "Sleep" })
+        let _ = near.tx.send(.Ok(move start))
+        let _ = near.tx.send(.Ok(.CallCancel(true)))
+        let before = std.sys.Clock.now()
+        serve_call(far)
+        assert std.sys.Clock.now() - before < 3_600_000_000_000
+        Conduit.close(move far)
+        Conduit.close(move near)
+    }
+}
+
+test "a cancellation interrupts a method blocked in send" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Mux.Empty, ProbeMux } {
+        let (near, far) = Conduit.pair(2)
+        let start = Packet.CallStart(CallStart { rpc_service: PROBE_SERVICE, rpc_method: "Flood" })
+        let _ = near.tx.send(.Ok(move start))
+        let _ = near.tx.send(.Ok(.CallCancel(true)))
+        serve_call(far)
+        let sent = near.rx.len()
+        Conduit.close(move far)
+        Conduit.close(move near)
+        assert sent <= 2
+    }
+}
+
+test "a stream that does not open with a start gets no answer" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Mux.Empty } {
+        let (near, far) = Conduit.pair(0)
+        let _ = near.tx.send(.Ok(.CallCancel(true)))
+        serve_call(far)
+        Conduit.close(move far)
+        let answer = try near.rx.recv()
+        assert answer.is_err()
+        Conduit.close(move near)
+    }
+}
+
+test "a lost transport is not a completion" {
+    let (near, far) = Conduit.pair(0)
+    let call = ClientCall { conduit: move near, state: CallState {} }
+    Conduit.close(move far)
+    let result = try call.recv()
+    let sent = try call.send([1])
+    ClientCall.close(move call)
+    assert result is .Err(.ClosedBeforeCompletion)
+    assert sent is .Err(.Canceled)
+}
+
+test "a client cannot send after it completed" {
+    let (near, far) = Conduit.pair(0)
+    let call = ClientCall { conduit: move near, state: CallState {} }
+    call.close_send()
+    call.close_send()
+    let sent = try call.send([1])
+    ClientCall.close(move call)
+    let packets = far.rx.len()
+    Conduit.close(move far)
+    assert sent is .Err(.Completed)
+    assert packets == 1
+}
+
+test "an oversized message is refused and the call stays usable" {
+    let (near, far) = Conduit.pair(0)
+    let call = ClientCall { conduit: move near, state: CallState {} }
+    let refused = try call.send(std.bytes.Bytes.into_vec(oversized()))
+    let accepted = try call.send([1])
+    ClientCall.close(move call)
+    Conduit.close(move far)
+    assert refused is .Err(.MessageTooLarge)
+    assert accepted.is_ok()
+}
+
+/// oversized returns a message that cannot fit in a packet.
+priv fn oversized() -> std.bytes.Bytes {
+    let data = std.bytes.Bytes.with_capacity(MAX_MESSAGE_SIZE + 1024)
+    let block = [7u8; 1024]
+    while data.len() <= MAX_MESSAGE_SIZE { data.push_bytes(block) }
+    data
+}
+
+/// cancel_when_told cancels the call whose handle arrives on handles.
+priv fn cancel_when_told(handles: std.sync.Channel<Canceler>) {
+    let received = try handles.recv()
+    match move received {
+        .Ok(canceler) => Canceler.cancel(move canceler),
+        .Err(_) => (),
+    }
+}
+
+test "another task can cancel a client blocked in recv" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let (near, far) = Conduit.pair(0)
+        let handles = std.sync.Channel.unbounded<Canceler>()
+        let call = ClientCall { conduit: move near, state: CallState {} }
+        match handles.send(call.canceler()) {
+            .Ok(_) => (),
+            .Err(.Full { item }) => Canceler.release(move item),
+            .Err(.Closed { item }) => Canceler.release(move item),
+        }
+        scope {
+            let task = fork { cancel_when_told(handles) }
+            let result = try call.recv()
+            assert result is .Err(.Canceled)
+            std.tasks.Task.join_ok(move task)
+        }
+        ClientCall.close(move call)
+        let cancel = try far.rx.recv()
+        assert cancel is .Ok(.Ok(.CallCancel(true)))
+        Conduit.close(move far)
+        std.sync.Channel.close_drain(move handles) { move c => Canceler.release(move c) }
+    }
+}
