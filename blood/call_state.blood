@@ -73,7 +73,7 @@ pub fn CallState.send(s: CallState, tx: std.sync.Sink<Result<Packet, Error>>, mo
     if s.local_completed { fail .Completed }
 
     // Refuse an oversized packet here, where the caller can still report it.
-    let packet = Packet.CallData(CallData.from_message(move data))
+    let packet = Packet.CallData(srpc.CallData.from_message(move data))
     if packet.encoded_len() > MAX_MESSAGE_SIZE { fail .MessageTooLarge }
 
     // A closed sink means that the call ended.
@@ -85,5 +85,5 @@ pub fn CallState.send(s: CallState, tx: std.sync.Sink<Result<Packet, Error>>, mo
 pub fn CallState.close_send(mut s: CallState, tx: std.sync.Sink<Result<Packet, Error>>) {
     if s.local_completed { return }
     s.local_completed = true
-    let _ = tx.send(.Ok(.CallData(CallData { complete: true })))
+    let _ = tx.send(.Ok(.CallData(srpc.CallData { complete: true })))
 }

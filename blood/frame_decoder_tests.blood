@@ -2,7 +2,7 @@ namespace starpc
 
 /// two_frames returns the frames of a message and a cancellation.
 priv fn two_frames() -> Vec<u8> fails { Error } {
-    let bytes = Packet.CallData(CallData.from_message([1, 2, 3])).encode_frame()?
+    let bytes = Packet.CallData(srpc.CallData.from_message([1, 2, 3])).encode_frame()?
     bytes.append_copy(Packet.CallCancel(true).encode_frame()?)
     bytes
 }
@@ -22,7 +22,7 @@ test "one chunk may hold several frames" {
     let packets: Vec<Packet> = []
     decoder.feed(two_frames()?, mut packets)?
     decoder.finish()?
-    assert packets == [Packet.CallData(CallData.from_message([1, 2, 3])), Packet.CallCancel(true)]
+    assert packets == [Packet.CallData(srpc.CallData.from_message([1, 2, 3])), Packet.CallCancel(true)]
 }
 
 test "a frame may arrive one byte at a time" {

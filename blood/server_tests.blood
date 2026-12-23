@@ -78,7 +78,7 @@ test "each outcome of a method reaches the client" {
 test "a cancellation interrupts a method that is not reading" {
     provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Mux.Empty, ProbeMux } {
         let (near, far) = Conduit.pair(0)
-        let start = Packet.CallStart(CallStart { rpc_service: PROBE_SERVICE, rpc_method: "Sleep" })
+        let start = Packet.CallStart(srpc.CallStart { rpc_service: PROBE_SERVICE, rpc_method: "Sleep" })
         let _ = near.tx.send(.Ok(move start))
         let _ = near.tx.send(.Ok(.CallCancel(true)))
         let before = std.sys.Clock.now()
@@ -92,7 +92,7 @@ test "a cancellation interrupts a method that is not reading" {
 test "a cancellation interrupts a method blocked in send" {
     provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Mux.Empty, ProbeMux } {
         let (near, far) = Conduit.pair(2)
-        let start = Packet.CallStart(CallStart { rpc_service: PROBE_SERVICE, rpc_method: "Flood" })
+        let start = Packet.CallStart(srpc.CallStart { rpc_service: PROBE_SERVICE, rpc_method: "Flood" })
         let _ = near.tx.send(.Ok(move start))
         let _ = near.tx.send(.Ok(.CallCancel(true)))
         serve_call(far)

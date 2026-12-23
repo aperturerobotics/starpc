@@ -13,32 +13,32 @@ priv fn check_go_frame(frame: [u8], packet: Packet) fails { Error } {
 }
 
 test "Go frame: call start with data" {
-    let packet = Packet.CallStart(CallStart { rpc_service: "svc", rpc_method: "method", data: b"\x61\x62\x63" })
+    let packet = Packet.CallStart(srpc.CallStart { rpc_service: "svc", rpc_method: "method", data: b"\x61\x62\x63" })
     check_go_frame(b"\x14\x00\x00\x00\x0a\x12\x0a\x03\x73\x76\x63\x12\x06\x6d\x65\x74\x68\x6f\x64\x1a\x03\x61\x62\x63", packet)?
 }
 
 test "Go frame: call start without data" {
-    let packet = Packet.CallStart(CallStart { rpc_service: "svc", rpc_method: "method" })
+    let packet = Packet.CallStart(srpc.CallStart { rpc_service: "svc", rpc_method: "method" })
     check_go_frame(b"\x0f\x00\x00\x00\x0a\x0d\x0a\x03\x73\x76\x63\x12\x06\x6d\x65\x74\x68\x6f\x64", packet)?
 }
 
 test "Go frame: call start with an empty message" {
-    let packet = Packet.CallStart(CallStart { rpc_service: "svc", rpc_method: "method", data_is_zero: true })
+    let packet = Packet.CallStart(srpc.CallStart { rpc_service: "svc", rpc_method: "method", data_is_zero: true })
     check_go_frame(b"\x11\x00\x00\x00\x0a\x0f\x0a\x03\x73\x76\x63\x12\x06\x6d\x65\x74\x68\x6f\x64\x20\x01", packet)?
 }
 
 test "Go frame: call start with multibyte text" {
-    let packet = Packet.CallStart(CallStart { rpc_service: "sërvice", rpc_method: "方法" })
+    let packet = Packet.CallStart(srpc.CallStart { rpc_service: "sërvice", rpc_method: "方法" })
     check_go_frame(b"\x14\x00\x00\x00\x0a\x12\x0a\x08\x73\xc3\xab\x72\x76\x69\x63\x65\x12\x06\xe6\x96\xb9\xe6\xb3\x95", packet)?
 }
 
 test "Go frame: call data" {
-    let packet = Packet.CallData(CallData { data: b"\x00\x01\xff" })
+    let packet = Packet.CallData(srpc.CallData { data: b"\x00\x01\xff" })
     check_go_frame(b"\x07\x00\x00\x00\x12\x05\x0a\x03\x00\x01\xff", packet)?
 }
 
 test "Go frame: call data with a two byte length" {
-    let packet = Packet.CallData(CallData { data: [
+    let packet = Packet.CallData(srpc.CallData { data: [
         165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165,
         165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165,
         165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165,
@@ -57,27 +57,27 @@ test "Go frame: call data with a two byte length" {
 }
 
 test "Go frame: call data with an empty message" {
-    let packet = Packet.CallData(CallData { data_is_zero: true })
+    let packet = Packet.CallData(srpc.CallData { data_is_zero: true })
     check_go_frame(b"\x04\x00\x00\x00\x12\x02\x10\x01", packet)?
 }
 
 test "Go frame: call data with a last message" {
-    let packet = Packet.CallData(CallData { data: b"\x6f\x75\x74", complete: true })
+    let packet = Packet.CallData(srpc.CallData { data: b"\x6f\x75\x74", complete: true })
     check_go_frame(b"\x09\x00\x00\x00\x12\x07\x0a\x03\x6f\x75\x74\x18\x01", packet)?
 }
 
 test "Go frame: completion" {
-    let packet = Packet.CallData(CallData { complete: true })
+    let packet = Packet.CallData(srpc.CallData { complete: true })
     check_go_frame(b"\x04\x00\x00\x00\x12\x02\x18\x01", packet)?
 }
 
 test "Go frame: error text" {
-    let packet = Packet.CallData(CallData { complete: true, error: "failed" })
+    let packet = Packet.CallData(srpc.CallData { complete: true, error: "failed" })
     check_go_frame(b"\x0c\x00\x00\x00\x12\x0a\x18\x01\x22\x06\x66\x61\x69\x6c\x65\x64", packet)?
 }
 
 test "Go frame: error code" {
-    let packet = Packet.CallData(CallData { complete: true, error: "stream closed before the remote reported completion", error_code: 2 })
+    let packet = Packet.CallData(srpc.CallData { complete: true, error: "stream closed before the remote reported completion", error_code: .ClosedBeforeCompletion })
     check_go_frame([
         59, 0, 0, 0, 18, 57, 24, 1, 34, 51, 115, 116, 114, 101, 97, 109, 32, 99, 108, 111, 115, 101, 100, 32,
         98, 101, 102, 111, 114, 101, 32, 116, 104, 101, 32, 114, 101, 109, 111, 116, 101, 32, 114, 101, 112, 111, 114, 116,
@@ -86,7 +86,7 @@ test "Go frame: error code" {
 }
 
 test "Go frame: error code with causes" {
-    let packet = Packet.CallData(CallData { complete: true, error: "lost", error_code: 1, error_causes: [1024, 70000] })
+    let packet = Packet.CallData(srpc.CallData { complete: true, error: "lost", error_code: .Reset, error_causes: [.Unknown(1024), .Unknown(70000)] })
     check_go_frame(b"\x13\x00\x00\x00\x12\x11\x18\x01\x22\x04\x6c\x6f\x73\x74\x28\x01\x32\x05\x80\x08\xf0\xa2\x04", packet)?
 }
 

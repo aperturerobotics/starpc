@@ -102,25 +102,41 @@ func bloodPacket(t *testing.T, packet *srpc.Packet) string {
 		add(true, "rpc_method", strconv.Quote(m.GetRpcMethod()))
 		add(len(m.GetData()) != 0, "data", bloodBytes(m.GetData()))
 		add(m.GetDataIsZero(), "data_is_zero", "true")
-		return "Packet.CallStart(CallStart { " + strings.Join(fields, ", ") + " })"
+		return "Packet.CallStart(srpc.CallStart { " + strings.Join(fields, ", ") + " })"
 	case *srpc.Packet_CallData:
 		m := body.CallData
 		add(len(m.GetData()) != 0, "data", bloodBytes(m.GetData()))
 		add(m.GetDataIsZero(), "data_is_zero", "true")
 		add(m.GetComplete(), "complete", "true")
 		add(m.GetError() != "", "error", strconv.Quote(m.GetError()))
-		add(m.GetErrorCode() != 0, "error_code", strconv.Itoa(int(m.GetErrorCode())))
+		add(m.GetErrorCode() != 0, "error_code", bloodErrorCode(m.GetErrorCode()))
 		var causes []string
 		for _, cause := range m.GetErrorCauses() {
-			causes = append(causes, strconv.Itoa(int(cause)))
+			causes = append(causes, bloodErrorCode(cause))
 		}
 		add(len(causes) != 0, "error_causes", "["+strings.Join(causes, ", ")+"]")
-		return "Packet.CallData(CallData { " + strings.Join(fields, ", ") + " })"
+		return "Packet.CallData(srpc.CallData { " + strings.Join(fields, ", ") + " })"
 	case *srpc.Packet_CallCancel:
 		return "Packet.CallCancel(" + strconv.FormatBool(body.CallCancel) + ")"
 	default:
 		t.Fatalf("unexpected packet body %T", body)
 		return ""
+	}
+}
+
+// bloodErrorCode returns the Blood expression for code.
+func bloodErrorCode(code srpc.ErrorCode) string {
+	switch code {
+	case srpc.ErrorCode_ERROR_CODE_UNKNOWN:
+		return ".Unknown_"
+	case srpc.ErrorCode_ERROR_CODE_RESET:
+		return ".Reset"
+	case srpc.ErrorCode_ERROR_CODE_CLOSED_BEFORE_COMPLETION:
+		return ".ClosedBeforeCompletion"
+	case srpc.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED:
+		return ".DeadlineExceeded"
+	default:
+		return ".Unknown(" + strconv.Itoa(int(code)) + ")"
 	}
 }
 

@@ -12,7 +12,7 @@ pub linear struct ClientCall {
 /// start opens the call on conduit with an optional first message.
 pub fn ClientCall.start(move conduit: Conduit, service_id: str, method_id: str, move first: Option<Vec<u8>>) -> ClientCall fails { Error } {
     // Describe the call, marking an empty first message as present.
-    let start = CallStart { rpc_service: service_id.clone(), rpc_method: method_id.clone() }
+    let start = srpc.CallStart { rpc_service: service_id.clone(), rpc_method: method_id.clone() }
     if first is .Some(data) {
         start.data_is_zero = data.is_empty()
         start.data = move data
@@ -61,7 +61,7 @@ pub fn ClientCall.close(move c: ClientCall) {
 }
 
 /// send_start validates and sends the packet that opens a call.
-priv fn send_start(conduit: Conduit, move start: CallStart) fails { Error } {
+priv fn send_start(conduit: Conduit, move start: srpc.CallStart) fails { Error } {
     start.validate()?
     let packet = Packet.CallStart(move start)
     if packet.encoded_len() > MAX_MESSAGE_SIZE { fail .MessageTooLarge }

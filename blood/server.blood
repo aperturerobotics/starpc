@@ -37,12 +37,12 @@ priv fn run_call(rx: std.sync.Channel<Result<Packet, Error>>, tx: std.sync.Sink<
     // A stream that does not open with a valid start has no call to answer.
     let first = try rx.recv()
     let .Ok(.Ok(.CallStart(start))) = first else { return }
-    let CallStart { rpc_service, rpc_method, data, data_is_zero } = start
+    let srpc.CallStart { rpc_service, rpc_method, data, data_is_zero, .. } = start
 
     // Queue the message that came with the start ahead of any that follow.
     let inbox = std.sync.Channel.unbounded<Result<Packet, Error>>()
     if !data.is_empty() || data_is_zero {
-        let _ = inbox.send(.Ok(.CallData(CallData.from_message(move data))))
+        let _ = inbox.send(.Ok(.CallData(srpc.CallData.from_message(move data))))
     }
 
     // Relay packets so that a cancellation reaches the method even while it is not reading.
@@ -88,10 +88,10 @@ priv fn run_method(
 
     // Cancellation has its own packet, since an error text would lose its identity.
     let outcome = match result {
-        .Ok(true) => Packet.CallData(CallData { complete: true }),
-        .Ok(false) => Packet.CallData(CallData.from_error(.Unimplemented)),
+        .Ok(true) => Packet.CallData(srpc.CallData { complete: true }),
+        .Ok(false) => Packet.CallData(srpc.CallData.from_error(.Unimplemented)),
         .Err(.Canceled) => Packet.CallCancel(true),
-        .Err(e) => Packet.CallData(CallData.from_error(e)),
+        .Err(e) => Packet.CallData(srpc.CallData.from_error(e)),
     }
     let _ = tx.send(.Ok(move outcome))
 
