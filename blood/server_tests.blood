@@ -142,20 +142,12 @@ test "a client cannot send after it completed" {
 test "an oversized message is refused and the call stays usable" {
     let (near, far) = Conduit.pair(0)
     let call = ClientCall { conduit: move near, state: CallState {} }
-    let refused = try call.send(std.bytes.Bytes.into_vec(oversized()))
+    let refused = try call.send(std.Vec.filled(MAX_MESSAGE_SIZE + 1, 7u8))
     let accepted = try call.send([1])
     ClientCall.close(move call)
     Conduit.close(move far)
     assert refused is .Err(.MessageTooLarge)
     assert accepted.is_ok()
-}
-
-/// oversized returns a message that cannot fit in a packet.
-priv fn oversized() -> std.bytes.Bytes {
-    let data = std.bytes.Bytes.with_capacity(MAX_MESSAGE_SIZE + 1024)
-    let block = [7u8; 1024]
-    while data.len() <= MAX_MESSAGE_SIZE { data.push_bytes(block) }
-    data
 }
 
 /// cancel_when_told cancels the call whose handle arrives on handles.

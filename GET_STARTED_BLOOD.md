@@ -4,7 +4,7 @@ This guide defines a service, implements it and calls it in Blood.
 
 ## Prerequisites
 
-- **Blood** 0.0.19
+- **Blood** 0.0.19 or later
 - **protoc**
 - **Go**, to install the service generator
 
