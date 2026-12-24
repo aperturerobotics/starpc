@@ -152,10 +152,14 @@ start_server() {
     SERVER_LOG=$(mktemp)
     "$@" > "$SERVER_LOG" 2>&1 &
     SERVER_PID=$!
-    # Wait for LISTENING output (up to 3 seconds).
+    # Wait for LISTENING output, for up to 30 seconds because a busy runner
+    # starts a server slowly. Stop early when the server exits.
     local waited=0
-    while [ $waited -lt 30 ]; do
+    while [ $waited -lt 300 ]; do
         if grep -q 'LISTENING' "$SERVER_LOG" 2>/dev/null; then
+            break
+        fi
+        if ! kill -0 "$SERVER_PID" 2>/dev/null; then
             break
         fi
         sleep 0.1
@@ -167,6 +171,7 @@ start_server() {
         kill "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
         SERVER_PID=""
+        cat "$SERVER_LOG"
         rm -f "$SERVER_LOG"
         SERVER_LOG=""
         return 1
