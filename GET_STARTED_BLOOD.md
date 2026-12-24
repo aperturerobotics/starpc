@@ -4,7 +4,7 @@ This guide defines a service, implements it and calls it in Blood.
 
 ## Prerequisites
 
-- **Blood** 0.0.19 or later
+- **Blood** 0.0.19 or later, or [our fork](https://github.com/s4wave/blood) from `6b300cba`
 - **protoc**
 - **Go**, to install the service generator
 
