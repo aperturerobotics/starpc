@@ -4,11 +4,11 @@ go 1.27.0
 
 require (
 	github.com/aperturerobotics/abseil-cpp v0.0.0-20261211001350-20e444ee7b52 // master
-	github.com/aperturerobotics/common v0.38.4 // latest
-	github.com/aperturerobotics/go-websocket v1.8.15-0.20261024221652-c1205734f50c // master
+	github.com/aperturerobotics/common v0.39.0 // latest
+	github.com/aperturerobotics/go-websocket v1.8.15-0.20261226105306-59729fb15226 // master
 	github.com/aperturerobotics/protobuf v0.0.0-20260203024654-8201686529c4 // wasi
-	github.com/aperturerobotics/protobuf-go-lite v0.19.1-0.20261204193230-3c51edbb3592 // latest
-	github.com/aperturerobotics/util v1.34.10-0.20261203174651-e7eac5e7068e // latest
+	github.com/aperturerobotics/protobuf-go-lite v0.20.0 // latest
+	github.com/aperturerobotics/util v1.34.10-0.20261225020620-70e9dd8b1a5f // latest
 	github.com/libp2p/go-yamux/v5 v5.1.0
 	github.com/pkg/errors v0.9.1 // latest
 	github.com/sirupsen/logrus v1.10.2 // latest
