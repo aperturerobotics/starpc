@@ -23,24 +23,40 @@ pub fn Packet.validate(p: Packet) fails { Error } {
 
 /// encoded_len returns the size of the encoded packet.
 pub fn Packet.encoded_len(p: Packet) -> u64 {
-    p.to_wire().encoded_len()
+    match p {
+        .CallStart(m) => message_len(m.encoded_len()),
+        .CallData(m) => message_len(m.encoded_len()),
+        .CallCancel(_) => proto.size_tag(3) + 1,
+    }
+}
+
+/// write appends the encoded packet to w, as srpc.Packet.write does for a message that it owns.
+pub fn Packet.write(p: Packet, mut w: proto.Writer) {
+    match p {
+        .CallStart(m) => {
+            w.write_message_header(1, m.encoded_len())
+            m.write(mut w)
+        },
+        .CallData(m) => {
+            w.write_message_header(2, m.encoded_len())
+            m.write(mut w)
+        },
+        .CallCancel(cancel) => w.present_bool(3, cancel),
+    }
 }
 
 /// encode returns the encoded packet without a frame.
 pub fn Packet.encode(p: Packet) -> Vec<u8> {
-    p.to_wire().encode()
+    let w = proto.Writer.with_capacity(p.encoded_len())
+    p.write(mut w)
+    w.finish()
 }
 
 /// decode parses and validates one packet.
 pub fn Packet.decode(data: [u8]) -> Packet fails { Error } {
     // Parse the oneof, whose last field on the wire wins.
-    let wire = decoded(try srpc.Packet.decode(data, decode_options()))?
-    let packet = match move wire.body {
-        .Some(.CallStart(m)) => Packet.CallStart(move m),
-        .Some(.CallData(m)) => Packet.CallData(move m),
-        .Some(.CallCancel(cancel)) => Packet.CallCancel(cancel),
-        .None => fail .UnrecognizedPacket,
-    }
+    let body = decoded(try decode_body(data))?
+    let .Some(packet) = move body else { fail .UnrecognizedPacket }
 
     // Reject a packet that parses but breaks the protocol.
     packet.validate()?
@@ -60,11 +76,47 @@ pub fn decoded<T>(move result: Result<T, proto.Error>) -> T fails { Error } {
     }
 }
 
-/// to_wire wraps p in the generated srpc.Packet envelope.
-priv fn Packet.to_wire(p: Packet) -> srpc.Packet {
-    match p {
-        .CallStart(m) => srpc.Packet { body: .Some(.CallStart(m.clone())) },
-        .CallData(m) => srpc.Packet { body: .Some(.CallData(m.clone())) },
-        .CallCancel(cancel) => srpc.Packet { body: .Some(.CallCancel(cancel)) },
+/// decode_body reads the packet's oneof, or .None when no known field is set. It does what
+/// srpc.Packet.decode does, but builds the body in place and skips unknown fields.
+priv fn decode_body(data: [u8]) -> Option<Packet> fails { proto.Error } {
+    // Walk every field: a repeated body merges and a different one replaces it. Nearly every packet
+    // has one body, which is built without first moving an earlier one out.
+    let body: Option<Packet> = .None
+    let r = proto.Reader.new(data, decode_options())?
+    while r.next(data)? is .Some(f) {
+        match f.number() {
+            1 => {
+                let sub = r.child(data, f)?
+                if body.is_none() {
+                    body = .Some(.CallStart(srpc.CallStart.merge_reader(srpc.CallStart {}, mut sub, data)?))
+                    continue
+                }
+                let base = match std.mem.take(mut body) {
+                    .Some(.CallStart(m)) => move m,
+                    _ => srpc.CallStart {},
+                }
+                body = .Some(.CallStart(srpc.CallStart.merge_reader(move base, mut sub, data)?))
+            },
+            2 => {
+                let sub = r.child(data, f)?
+                if body.is_none() {
+                    body = .Some(.CallData(srpc.CallData.merge_reader(srpc.CallData {}, mut sub, data)?))
+                    continue
+                }
+                let base = match std.mem.take(mut body) {
+                    .Some(.CallData(m)) => move m,
+                    _ => srpc.CallData {},
+                }
+                body = .Some(.CallData(srpc.CallData.merge_reader(move base, mut sub, data)?))
+            },
+            3 => body = .Some(.CallCancel(r.bool(data, f)?)),
+            _ => (),
+        }
     }
+    body
+}
+
+/// message_len returns the size of a body message of size bytes behind its one-byte tag and its length.
+priv fn message_len(size: u64) -> u64 {
+    1 + proto.size_varint(size) + size
 }

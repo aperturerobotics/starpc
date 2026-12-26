@@ -49,6 +49,7 @@ pub fn Packet.encode_frame(p: Packet) -> Vec<u8> fails { Error } {
     // Encode the packet directly after the prefix.
     let frame = std.bytes.Bytes.with_capacity(FRAME_PREFIX_SIZE + size)
     frame.push_u32_le(size.to_u32())
-    frame.push_bytes(p.encode().view_of())
-    frame.view_of().to_vec()
+    let w = proto.Writer.from_bytes(move frame)
+    p.write(mut w)
+    w.finish()
 }

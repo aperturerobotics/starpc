@@ -51,3 +51,46 @@ test "a built-in error is recognized by code after crossing the wire" {
     assert received.has_code(CODE_CLOSED_BEFORE_COMPLETION)
     assert received.message() == Error.ClosedBeforeCompletion.message()
 }
+
+/// wire_packet returns the generated envelope that carries p.
+priv fn wire_packet(p: Packet) -> srpc.Packet {
+    match p {
+        .CallStart(m) => srpc.Packet { body: .Some(.CallStart(m.clone())) },
+        .CallData(m) => srpc.Packet { body: .Some(.CallData(m.clone())) },
+        .CallCancel(cancel) => srpc.Packet { body: .Some(.CallCancel(cancel)) },
+    }
+}
+
+test "a packet has the encoding of its generated envelope" {
+    let packets = [
+        Packet.CallStart(srpc.CallStart { rpc_service: "svc", rpc_method: "method", data: [1, 2, 3] }),
+        Packet.CallData(srpc.CallData.from_message([])),
+        Packet.CallData(srpc.CallData.from_message(Vec.filled(120, 7))),
+        Packet.CallData(srpc.CallData.from_message(Vec.filled(20_000, 7))),
+        Packet.CallData(srpc.CallData { complete: true, error: "lost", error_code: .Reset, error_causes: [.Unknown(1024)] }),
+        Packet.CallCancel(true),
+        Packet.CallCancel(false),
+    ]
+    for packet in packets {
+        let want = wire_packet(packet).encode()
+        assert packet.encode() == want
+        assert packet.encoded_len() == want.len()
+        assert Packet.decode(want)? == packet
+        let frame = packet.encode_frame()?
+        assert frame.view_of()[4..] == want.view_of()
+    }
+}
+
+test "a packet skips the envelope's unknown fields" {
+    let data = b"\x20\x01".to_vec()
+    data.append_copy(Packet.CallCancel(true).encode())
+    data.append_copy(b"\x2a\x02hi")
+    assert Packet.decode(data)? == .CallCancel(true)
+}
+
+test "a body starts afresh after a different one" {
+    let data = Packet.CallData(srpc.CallData { data: [1], complete: true }).encode()
+    data.append_copy(Packet.CallCancel(true).encode())
+    data.append_copy(Packet.CallData(srpc.CallData { data: [2] }).encode())
+    assert Packet.decode(data)? == .CallData(srpc.CallData { data: [2] })
+}
