@@ -1,2 +1,3 @@
-/// The workspace checks the runtime together with the echo service that exercises it.
-Workspace { members: [".", "echo"] }
+/// The workspace checks the runtime together with the echo service that exercises it
+/// and the example that calls it.
+Workspace { members: [".", "echo", "hello"] }

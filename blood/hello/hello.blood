@@ -1,0 +1,45 @@
+/// hello serves Echoer in memory and calls it once, then over a stream.
+namespace hello
+
+/// main runs the server beside the calls. It returns 1 when a call fails.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, starpc.Mux.Empty, echo.EchoerMux, echo.EchoServer(std.time.millis(1)) } {
+        let accept = std.sync.Channel.unbounded<starpc.Conduit>()
+        let client = starpc.Client.new(accept.sink(), 0)
+        let ok = scope {
+            let server = fork { starpc.serve(accept) }
+            let result = try greet(client)
+            std.sync.Channel.close(accept)
+            std.tasks.Task.join_ok(move server)
+            result is .Ok(_)
+        }
+        starpc.Client.close(move client)
+        std.sync.Channel.close_drain(move accept) { move c => starpc.Conduit.close(move c) }
+        if ok { 0 } else { 1 }
+    }
+}
+
+/// say writes one line to standard output.
+priv fn say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") ?? ()
+}
+
+/// greet makes a unary call and a bidirectional streaming call.
+priv fn greet(client: starpc.Client) needs { std.sys.Stdio } fails { starpc.Error } {
+    // card:start
+    let rpc = echo.EchoerClient.new(client)
+
+    // One request, one reply.
+    let reply = rpc.echo(echo.EchoMsg { body: "hi Ada" })?
+    say("reply: ${reply.body}")
+
+    // Or stream both ways.
+    let call = rpc.echo_bidi_stream()?
+    defer echo.EchoerEchoBidiStreamCall.close(move call)
+    call.send(echo.EchoMsg { body: "hi Bo" })?
+    call.close_send()
+    while call.recv()? is .Some(msg) {
+        say("stream: ${msg.body}")
+    }
+    // card:end
+}
