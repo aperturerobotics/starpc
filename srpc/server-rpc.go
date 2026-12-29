@@ -18,20 +18,15 @@ type ServerRPC struct {
 func NewServerRPC(ctx context.Context, invoker Invoker, writer PacketWriter) *ServerRPC {
 	rpc := &ServerRPC{invoker: invoker}
 	initCommonRPC(ctx, &rpc.commonRPC)
-	rpc.writer = writer
+	rpc.setWriterLocked(writer)
 	return rpc
 }
 
 // HandlePacketData handles an incoming unparsed message packet.
 func (r *ServerRPC) HandlePacketData(data []byte) error {
-	// Reuse a pooled CallData wrapper when HandlePacket will not retain it.
-	if len(data) > 0 && data[0] == callDataWireTag {
-		s := getCallDataPacketScratch()
-		defer putPacketScratch(s)
-		if err := s.pkt.UnmarshalVT(data); err != nil {
-			return err
-		}
-		return r.HandlePacket(&s.pkt)
+	// Decode the common single-field CallData case directly on the stack.
+	if handled, err := r.handleCallDataWire(data); handled {
+		return err
 	}
 
 	// Decode other packet kinds into a stack-local Packet.
@@ -85,7 +80,7 @@ func (r *ServerRPC) HandleCallStart(pkt *CallStart) error {
 	service, method := pkt.GetRpcService(), pkt.GetRpcMethod()
 	r.service, r.method = service, method
 	if data := pkt.GetData(); len(data) != 0 || pkt.GetDataIsZero() {
-		r.dataQueue = append(r.dataQueue, data)
+		r.enqueueDataLocked(data)
 	}
 
 	// Wait is used as a resource lifetime barrier by rpcstream components.
@@ -110,14 +105,33 @@ func (r *ServerRPC) invokeRPC(serviceID, methodID string) {
 		err = ErrUnimplemented
 	}
 
-	// Cancellation has its own packet; a text error would lose its identity.
-	outPkt := NewCallDataPacket(nil, false, true, err)
-	if errors.Is(err, context.Canceled) && !errors.Is(err, ErrClosedBeforeCompletion) {
-		outPkt = NewCallCancelPacket()
-	}
+	// Serialize the terminal write against any concurrent handler send.
+	r.writeMtx.Lock()
 	r.beginLocalCompletion()
-	if err := r.writer.WritePacket(outPkt); err != nil {
-		r.HandleStreamClose(err)
+	writeErr := r.writeTerminalPacketLocked(err)
+	r.writeMtx.Unlock()
+	if writeErr != nil {
+		r.HandleStreamClose(writeErr)
 	}
 	r.finishLocalCompletion()
+}
+
+// writeTerminalPacketLocked writes the handler's terminal packet while writeMtx is held.
+func (r *ServerRPC) writeTerminalPacketLocked(err error) error {
+	// Guard against a missing writer before encoding the terminal packet.
+	writer := r.loadWriter()
+	if writer == nil {
+		return ErrNilWriter
+	}
+
+	// Cancellation has its own packet; a text error would lose its identity.
+	if errors.Is(err, context.Canceled) && !errors.Is(err, ErrClosedBeforeCompletion) {
+		return writeRawOrPacket(writer, callCancelWirePacket, NewCallCancelPacket)
+	}
+	if err == nil {
+		return writeRawOrPacket(writer, callDataCompleteWirePacket, func() *Packet {
+			return NewCallDataPacket(nil, false, true, nil)
+		})
+	}
+	return writer.WritePacket(NewCallDataPacket(nil, false, true, err))
 }

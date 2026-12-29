@@ -15,6 +15,12 @@ const (
 	maxMessageSize = 10_000_000
 	// bufioReaderSize is the size of pooled buffered readers for PacketReadWriter.
 	bufioReaderSize = 8 * 1024
+	// initialUnpooledReadSize is the first chunk size when reading frames above
+	// the largest pooled buffer class so truncated headers cannot force an
+	// immediate multi-megabyte allocation.
+	initialUnpooledReadSize = 64 * 1024
+	// smallWriteBufSize is the inline frame buffer size kept on each PacketReadWriter.
+	smallWriteBufSize = 256
 )
 
 // frameBufferSizes are the fixed capacities for pooled read/write frame buffers.
@@ -29,6 +35,9 @@ var frameBufferSizes = [...]int{
 	520 * 1024,
 	1056 * 1024,
 }
+
+// maxPooledFrameSize is the largest frame size served from frameBufferPools.
+const maxPooledFrameSize = 1056 * 1024
 
 var (
 	bufioReaderPool = sync.Pool{
@@ -50,10 +59,12 @@ type frameBuffer struct {
 // PacketReadWriter reads and writes packets from a io.ReadWriter.
 // Uses a LittleEndian uint32 length prefix.
 type PacketReadWriter struct {
-	// rw is the io.ReadWriterCloser
+	// rw is the io.ReadWriterCloser.
 	rw io.ReadWriteCloser
-	// writeMtx is the write mutex
+	// writeMtx is the write mutex.
 	writeMtx sync.Mutex
+	// smallWriteBuf frames small packets without touching frameBufferPools.
+	smallWriteBuf [smallWriteBufSize]byte
 }
 
 // NewPacketReadWriter constructs a new read/writer.
@@ -89,22 +100,144 @@ func (r *PacketReadWriter) WritePacketMessage(p SizedMessage) error {
 		return errors.Wrapf(ErrMessageTooLarge, "size %v greater than maximum %v", msgSize, maxMessageSize)
 	}
 
-	// Frame the packet behind its little-endian length prefix.
-	writeBuf := getFrameBuffer(4 + msgSize)
-	defer putFrameBuffer(writeBuf)
-	data := writeBuf.data
+	// Acquire an inline or pooled frame buffer and prefix the length.
+	frameLen := 4 + msgSize
+	var writeBuf *frameBuffer
+	var data []byte
+	if frameLen <= len(r.smallWriteBuf) {
+		data = r.smallWriteBuf[:frameLen]
+	} else {
+		writeBuf = getFrameBuffer(frameLen)
+		defer putFrameBuffer(writeBuf)
+		data = writeBuf.data
+	}
 	binary.LittleEndian.PutUint32(data, uint32(msgSize)) //nolint:gosec
 
-	// Marshal the packet into the frame.
-	_, err := p.MarshalToSizedBufferVT(data[4:])
+	// Marshal the packet and reject size mismatches before transmitting stale bytes.
+	n, err := p.MarshalToSizedBufferVT(data[4:])
 	if err != nil {
 		return err
 	}
+	if n != msgSize {
+		return errNestedBufferSize
+	}
 
-	// Write the whole frame, tolerating short writes.
-	var written, n int
+	return r.writeAllLocked(data)
+}
+
+// writeRawPacket writes a pre-encoded packet body without marshaling.
+func (r *PacketReadWriter) writeRawPacket(wireBytes rawPacketMessage) error {
+	// Serialize writers so frames never interleave.
+	r.writeMtx.Lock()
+	defer r.writeMtx.Unlock()
+
+	// Reject empty or oversized packets before writing any byte.
+	msgSize := len(wireBytes)
+	if msgSize <= 0 {
+		return errors.New("unexpected zero message size")
+	}
+	if msgSize > maxMessageSize {
+		return errors.Wrapf(ErrMessageTooLarge, "size %v greater than maximum %v", msgSize, maxMessageSize)
+	}
+
+	// Frame the raw bytes in the inline buffer when possible.
+	frameLen := 4 + msgSize
+	var writeBuf *frameBuffer
+	var data []byte
+	if frameLen <= len(r.smallWriteBuf) {
+		data = r.smallWriteBuf[:frameLen]
+	} else {
+		writeBuf = getFrameBuffer(frameLen)
+		defer putFrameBuffer(writeBuf)
+		data = writeBuf.data
+	}
+	binary.LittleEndian.PutUint32(data, uint32(msgSize)) //nolint:gosec
+	copy(data[4:], wireBytes)
+
+	return r.writeAllLocked(data)
+}
+
+// writeCallDataMessage encodes Packet{CallData{Data: msg}} directly into a frame.
+func (r *PacketReadWriter) writeCallDataMessage(msg SizedMessage, msgSize int) error {
+	// Serialize writers so frames never interleave.
+	r.writeMtx.Lock()
+	defer r.writeMtx.Unlock()
+
+	// Validate the enclosing packet size before acquiring a buffer.
+	pkt := newCallDataMessage(msg, msgSize)
+	if pkt.packetSize > maxMessageSize {
+		return errors.Wrapf(ErrMessageTooLarge, "size %v greater than maximum %v", pkt.packetSize, maxMessageSize)
+	}
+
+	// Marshal directly into an inline or pooled frame buffer.
+	frameLen := 4 + pkt.packetSize
+	var writeBuf *frameBuffer
+	var data []byte
+	if frameLen <= len(r.smallWriteBuf) {
+		data = r.smallWriteBuf[:frameLen]
+	} else {
+		writeBuf = getFrameBuffer(frameLen)
+		defer putFrameBuffer(writeBuf)
+		data = writeBuf.data
+	}
+	binary.LittleEndian.PutUint32(data, uint32(pkt.packetSize)) //nolint:gosec
+	n, err := pkt.MarshalToSizedBufferVT(data[4:])
+	if err != nil {
+		return err
+	}
+	if n != pkt.packetSize {
+		return errNestedBufferSize
+	}
+
+	return r.writeAllLocked(data)
+}
+
+// writeCallStartMessage encodes Packet{CallStart{...}} directly into a frame.
+func (r *PacketReadWriter) writeCallStartMessage(
+	service, method string,
+	firstMsg SizedMessage,
+	firstMsgSize int,
+	dataIsZero bool,
+) error {
+	// Serialize writers so frames never interleave.
+	r.writeMtx.Lock()
+	defer r.writeMtx.Unlock()
+
+	// Validate the enclosing packet size before acquiring a buffer.
+	pkt := newCallStartMessage(service, method, firstMsg, firstMsgSize, dataIsZero)
+	if pkt.packetSize > maxMessageSize {
+		return errors.Wrapf(ErrMessageTooLarge, "size %v greater than maximum %v", pkt.packetSize, maxMessageSize)
+	}
+
+	// Marshal directly into an inline or pooled frame buffer.
+	frameLen := 4 + pkt.packetSize
+	var writeBuf *frameBuffer
+	var data []byte
+	if frameLen <= len(r.smallWriteBuf) {
+		data = r.smallWriteBuf[:frameLen]
+	} else {
+		writeBuf = getFrameBuffer(frameLen)
+		defer putFrameBuffer(writeBuf)
+		data = writeBuf.data
+	}
+	binary.LittleEndian.PutUint32(data, uint32(pkt.packetSize)) //nolint:gosec
+	n, err := pkt.MarshalToSizedBufferVT(data[4:])
+	if err != nil {
+		return err
+	}
+	if n != pkt.packetSize {
+		return errNestedBufferSize
+	}
+
+	return r.writeAllLocked(data)
+}
+
+// writeAllLocked writes every byte of data to r.rw while r.writeMtx is held.
+func (r *PacketReadWriter) writeAllLocked(data []byte) error {
+	// Loop until the whole frame is written, tolerating short writes.
+	var written int
 	for written < len(data) {
-		n, err = r.rw.Write(data[written:])
+		n, err := r.rw.Write(data[written:])
 		if err != nil {
 			return err
 		}
@@ -113,7 +246,6 @@ func (r *PacketReadWriter) WritePacketMessage(p SizedMessage) error {
 		}
 		written += n
 	}
-
 	return nil
 }
 
@@ -139,23 +271,23 @@ func (r *PacketReadWriter) ReadToHandler(cb PacketDataHandler) error {
 		bufioReaderPool.Put(br)
 	}()
 
-	// Read each length-prefixed frame directly into a pooled buffer and emit it.
-	var lenBuf [4]byte
+	// Read each length-prefixed frame and pass its bytes to the handler.
 	for {
-		// Read the 4-byte little-endian length prefix.
-		n, err := io.ReadFull(br, lenBuf[:])
+		// Peek the 4-byte little-endian length prefix without heap allocation.
+		lenBytes, err := br.Peek(4)
 		if err != nil {
-			if err == io.EOF || (n == 0 && err == context.Canceled) {
+			if len(lenBytes) == 0 && (err == io.EOF || errors.Is(err, context.Canceled)) {
 				return nil
 			}
-			if err == context.Canceled {
+			if err == io.EOF || errors.Is(err, context.Canceled) {
 				return io.ErrUnexpectedEOF
 			}
 			return err
 		}
+		currLen := binary.LittleEndian.Uint32(lenBytes)
+		_, _ = br.Discard(4)
 
 		// Validate the declared packet length before allocating or reading.
-		currLen := binary.LittleEndian.Uint32(lenBuf[:])
 		if currLen == 0 {
 			return errors.New("unexpected zero len prefix")
 		}
@@ -163,12 +295,52 @@ func (r *PacketReadWriter) ReadToHandler(cb PacketDataHandler) error {
 			return errors.Wrapf(ErrMessageTooLarge, "size %v greater than maximum %v", currLen, maxMessageSize)
 		}
 
-		// Read the full packet body into a sized buffer and invoke the handler.
-		frameBuf := getFrameBuffer(int(currLen))
+		// Deliver frames that fit in the bufio.Reader buffer without copying.
+		bodyLen := int(currLen)
+		if bodyLen <= bufioReaderSize {
+			body, err := br.Peek(bodyLen)
+			if err != nil {
+				if err == io.EOF || errors.Is(err, context.Canceled) {
+					return io.ErrUnexpectedEOF
+				}
+				return err
+			}
+			cbErr := cb(body[:bodyLen:bodyLen])
+			_, _ = br.Discard(bodyLen)
+			if cbErr != nil {
+				return cbErr
+			}
+			continue
+		}
+
+		// Confirm at least one body byte is readable before reserving a large buffer.
+		if br.Buffered() == 0 {
+			if _, err := br.Peek(1); err != nil {
+				if err == io.EOF || errors.Is(err, context.Canceled) {
+					return io.ErrUnexpectedEOF
+				}
+				return err
+			}
+		}
+
+		// Read unpooled multi-megabyte frames progressively to bound truncated-frame memory.
+		if bodyLen > maxPooledFrameSize {
+			body, err := readProgressiveFrame(br, bodyLen)
+			if err != nil {
+				return err
+			}
+			if cbErr := cb(body); cbErr != nil {
+				return cbErr
+			}
+			continue
+		}
+
+		// Read pooled large frames directly into a size-classed buffer.
+		frameBuf := getFrameBuffer(bodyLen)
 		_, err = io.ReadFull(br, frameBuf.data)
 		if err != nil {
 			putFrameBuffer(frameBuf)
-			if err == io.EOF || err == context.Canceled {
+			if err == io.EOF || errors.Is(err, context.Canceled) {
 				return io.ErrUnexpectedEOF
 			}
 			return err
@@ -179,6 +351,33 @@ func (r *PacketReadWriter) ReadToHandler(cb PacketDataHandler) error {
 			return cbErr
 		}
 	}
+}
+
+// readProgressiveFrame reads bodyLen bytes in growing chunks so a truncated
+// oversized header cannot force an immediate multi-megabyte allocation.
+func readProgressiveFrame(br *bufio.Reader, bodyLen int) ([]byte, error) {
+	// Grow the backing slice only as body bytes arrive from the stream.
+	capSize := min(initialUnpooledReadSize, bodyLen)
+	buf := make([]byte, capSize)
+	offset := 0
+	for offset < bodyLen {
+		if offset == len(buf) {
+			nextCap := min(len(buf)*2, bodyLen)
+			next := make([]byte, nextCap)
+			copy(next, buf)
+			buf = next
+		}
+		target := min(len(buf), bodyLen)
+		n, err := io.ReadFull(br, buf[offset:target])
+		offset += n
+		if err != nil {
+			if err == io.EOF || errors.Is(err, context.Canceled) {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+	}
+	return buf[:bodyLen], nil
 }
 
 // Close closes the packet rw.

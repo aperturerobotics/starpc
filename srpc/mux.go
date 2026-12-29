@@ -1,9 +1,6 @@
 package srpc
 
-import (
-	"slices"
-	"sync"
-)
+import "sync"
 
 // Mux contains a set of <service, method> handlers.
 type Mux interface {
@@ -43,15 +40,16 @@ func NewMux(fallbackInvokers ...Invoker) Mux {
 
 // Register registers a new RPC method handler (service).
 func (m *mux) Register(handler Handler) error {
+	// Validate the service identifier before mutating the handler table.
 	serviceID := handler.GetServiceID()
 	methodIDs := handler.GetMethodIDs()
 	if serviceID == "" {
 		return ErrEmptyServiceID
 	}
 
+	// Map every non-empty method ID under the exclusive write lock.
 	m.rmtx.Lock()
 	defer m.rmtx.Unlock()
-
 	serviceMethods := m.services[serviceID]
 	if serviceMethods == nil {
 		serviceMethods = make(muxMethods)
@@ -68,39 +66,37 @@ func (m *mux) Register(handler Handler) error {
 
 // HasService checks if the service ID exists in the handlers.
 func (m *mux) HasService(serviceID string) bool {
+	// Reject empty service identifiers without locking.
 	if serviceID == "" {
 		return false
 	}
 
-	m.rmtx.Lock()
-	defer m.rmtx.Unlock()
-
-	return len(m.services[serviceID]) != 0
+	// Read-lock the service table so lookups do not contend with InvokeMethod.
+	m.rmtx.RLock()
+	exists := len(m.services[serviceID]) != 0
+	m.rmtx.RUnlock()
+	return exists
 }
 
 // HasServiceMethod checks if <service-id, method-id> exists in the handlers.
 func (m *mux) HasServiceMethod(serviceID, methodID string) bool {
+	// Reject empty identifiers without locking.
 	if serviceID == "" || methodID == "" {
 		return false
 	}
 
-	m.rmtx.Lock()
-	defer m.rmtx.Unlock()
-
-	handlers := m.services[serviceID]
-	for _, mh := range handlers {
-		if slices.Contains(mh.GetMethodIDs(), methodID) {
-			return true
-		}
-	}
-
-	return false
+	// Perform a direct map lookup under the read lock.
+	m.rmtx.RLock()
+	_, ok := m.services[serviceID][methodID]
+	m.rmtx.RUnlock()
+	return ok
 }
 
 // InvokeMethod invokes the method matching the service & method ID.
 // Returns false, nil if not found.
 // If service string is empty, ignore it.
 func (m *mux) InvokeMethod(serviceID, methodID string, strm Stream) (bool, error) {
+	// Look up the registered handler under the shared read lock.
 	var handler Handler
 	m.rmtx.RLock()
 	if serviceID == "" {
@@ -117,10 +113,12 @@ func (m *mux) InvokeMethod(serviceID, methodID string, strm Stream) (bool, error
 	}
 	m.rmtx.RUnlock()
 
+	// Dispatch to the matched handler when registered locally.
 	if handler != nil {
 		return handler.InvokeMethod(serviceID, methodID, strm)
 	}
 
+	// Otherwise query fallback invokers in registration order.
 	for _, invoker := range m.fallback {
 		if invoker != nil {
 			handled, err := invoker.InvokeMethod(serviceID, methodID, strm)

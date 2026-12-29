@@ -2,6 +2,7 @@ package srpc
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -70,11 +71,13 @@ func NewRwcConn(
 	laddr, raddr net.Addr,
 	bufferPacketN int,
 ) *RwcConn {
+	// Normalize the queue capacity and allocate the connection state.
 	ctx, ctxCancel := contextutil.WithCancel(ctx)
 	if bufferPacketN <= 0 {
 		bufferPacketN = 10
 	}
 
+	// Start the background read pump for incoming bytes.
 	c := &RwcConn{
 		ctx:       ctx,
 		ctxCancel: ctxCancel,
@@ -146,9 +149,10 @@ func (p *RwcConn) Read(b []byte) (int, error) {
 		defer cancel()
 	}
 
+	// Wait for the next buffered packet, deadline expiry, or close.
 	select {
 	case <-ctx.Done():
-		if !deadline.IsZero() {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return 0, os.ErrDeadlineExceeded
 		}
 		return 0, context.Canceled
@@ -161,12 +165,11 @@ func (p *RwcConn) Read(b []byte) (int, error) {
 			return 0, err
 		}
 
+		// Copy into the caller buffer and retain any unread tail safely.
 		n := copy(b, pkt)
 		if n < len(pkt) {
-			// Buffer the remaining bytes for the next Read call.
-			// Explicitly copy so the pool buffer is not aliased.
 			p.pendingMu.Lock()
-			p.pending = append(p.pending[:0], pkt[n:]...)
+			p.pending = append(p.pending, pkt[n:]...)
 			p.pendingMu.Unlock()
 		}
 		p.pool.put(pkt)
@@ -176,16 +179,21 @@ func (p *RwcConn) Read(b []byte) (int, error) {
 
 // Write writes data to the connection.
 func (p *RwcConn) Write(pkt []byte) (int, error) {
+	// Treat empty writes as a no-op.
 	if len(pkt) == 0 {
 		return 0, nil
 	}
 
+	// Write until all bytes are sent, rejecting zero-progress writes.
 	written := 0
 	for written < len(pkt) {
 		n, err := p.rwc.Write(pkt[written:])
 		written += n
 		if err != nil {
 			return written, err
+		}
+		if n == 0 {
+			return written, io.ErrShortWrite
 		}
 	}
 	return written, nil
@@ -197,6 +205,7 @@ func (p *RwcConn) Write(pkt []byte) (int, error) {
 //
 // A zero value for t means I/O operations will not time out.
 func (p *RwcConn) SetDeadline(t time.Time) error {
+	// Update both deadlines atomically under the connection mutex.
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.rd = t

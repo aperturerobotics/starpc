@@ -39,27 +39,23 @@ func NewClient(openStream OpenStreamFunc) Client {
 
 // ExecCall executes a request/reply RPC with the remote.
 func (c *client) ExecCall(ctx context.Context, service, method string, in, out Message) error {
-	firstMsg, err := in.MarshalVT()
-	if err != nil {
-		return err
-	}
-
+	// Open a stream and send CallStart with the request encoded in place.
 	clientRPC := NewClientRPC(ctx, service, method)
 	defer clientRPC.Close()
 
+	// Open the underlying packet stream and transmit CallStart.
 	writer, err := c.openStream(ctx, clientRPC.HandlePacketData, clientRPC.HandleStreamClose)
 	if err != nil {
 		return err
 	}
-
-	if err := clientRPC.Start(writer, true, firstMsg); err != nil {
+	if err := clientRPC.startMessage(writer, true, in); err != nil {
 		_ = writer.Close()
 		return err
 	}
 
+	// Read the single response payload and unmarshal it into out.
 	msg, err := clientRPC.ReadOne()
 	if err != nil {
-		// this includes any server returned error.
 		return err
 	}
 	if err := out.UnmarshalVT(msg); err != nil {
@@ -72,15 +68,7 @@ func (c *client) ExecCall(ctx context.Context, service, method string, in, out M
 // NewStream starts a streaming RPC with the remote & returns the stream.
 // firstMsg is optional.
 func (c *client) NewStream(ctx context.Context, service, method string, firstMsg Message) (Stream, error) {
-	var firstMsgData []byte
-	if firstMsg != nil {
-		var err error
-		firstMsgData, err = firstMsg.MarshalVT()
-		if err != nil {
-			return nil, err
-		}
-	}
-
+	// Open a stream and send CallStart with the optional first message in place.
 	clientRPC := NewClientRPC(ctx, service, method)
 	writer, err := c.openStream(ctx, clientRPC.HandlePacketData, clientRPC.HandleStreamClose)
 	if err != nil {
@@ -88,13 +76,15 @@ func (c *client) NewStream(ctx context.Context, service, method string, firstMsg
 		return nil, err
 	}
 
-	if err := clientRPC.Start(writer, firstMsg != nil, firstMsgData); err != nil {
+	// Send CallStart before handing the stream back to the caller.
+	if err := clientRPC.startMessage(writer, firstMsg != nil, firstMsg); err != nil {
 		clientRPC.Close()
 		_ = writer.Close()
 		return nil, err
 	}
 
-	return NewMsgStream(ctx, clientRPC, clientRPC.Close), nil
+	// Expose the stream's own context so remote cancel or Close cancels it.
+	return NewMsgStream(clientRPC.Context(), clientRPC, clientRPC.Close), nil
 }
 
 // _ is a type assertion

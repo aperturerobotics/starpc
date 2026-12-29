@@ -404,12 +404,10 @@ func TestClientRPCCloseClosesWriterOutsideBroadcastLock(t *testing.T) {
 
 func TestCommonRPCReadOneQueuedDoesNotAllocate(t *testing.T) {
 	msg := []byte("message")
-	queue := make([][]byte, 1)
 	rpc := NewServerRPC(context.Background(), InvokerFunc(nil), &closeCountingPacketWriter{})
 
 	allocs := testing.AllocsPerRun(1000, func() {
-		queue[0] = msg
-		rpc.dataQueue = queue
+		rpc.enqueueDataLocked(msg)
 
 		got, err := rpc.ReadOne()
 		if err != nil {

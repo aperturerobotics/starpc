@@ -26,43 +26,181 @@
 // across them.
 package srpc
 
-import "sync"
+import protobuf_go_lite "github.com/aperturerobotics/protobuf-go-lite"
 
 // callDataWireTag is the protobuf field-2, length-delimited tag byte for Packet.call_data.
 const callDataWireTag = (2 << 3) | 2
 
-// packetScratch holds reusable Packet, CallData, and oneof wrapper values for
-// synchronous HandlePacketData paths that do not retain the decoded Packet.
-type packetScratch struct {
-	// pkt is the outer Packet passed to UnmarshalVT and HandlePacket.
-	pkt Packet
-	// callData receives decoded CallData fields without heap allocation.
-	callData CallData
-	// callDataBody wraps callData for Packet.Body without boxing a new oneof wrapper.
-	callDataBody Packet_CallData
+// rawPacketMessage is a pre-encoded Packet wire payload that implements SizedMessage.
+type rawPacketMessage []byte
+
+// SizeVT returns the encoded packet byte length.
+func (m rawPacketMessage) SizeVT() int {
+	return len(m)
 }
 
-// packetScratchPool reuses packetScratch values across incoming CallData packets.
-var packetScratchPool = sync.Pool{
-	New: func() any {
-		return &packetScratch{}
-	},
+// MarshalToSizedBufferVT copies the pre-encoded packet bytes to the end of dAtA.
+func (m rawPacketMessage) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if len(dAtA) < len(m) {
+		return 0, errNestedBufferSize
+	}
+	copy(dAtA[len(dAtA)-len(m):], m)
+	return len(m), nil
 }
 
-// getCallDataPacketScratch borrows a scratch Packet wired to accept CallData.
-func getCallDataPacketScratch() *packetScratch {
-	s := packetScratchPool.Get().(*packetScratch)
-	s.callDataBody.CallData = &s.callData
-	s.pkt.Body = &s.callDataBody
-	return s
+// Pre-encoded wire representations for fixed control packets.
+var (
+	// callCancelWirePacket encodes Packet{Body: &Packet_CallCancel{CallCancel: true}}.
+	callCancelWirePacket = rawPacketMessage{0x18, 0x01}
+	// callDataCompleteWirePacket encodes Packet{Body: &Packet_CallData{CallData: &CallData{Complete: true}}}.
+	callDataCompleteWirePacket = rawPacketMessage{0x12, 0x02, 0x18, 0x01}
+	// callDataZeroWirePacket encodes Packet{Body: &Packet_CallData{CallData: &CallData{DataIsZero: true}}}.
+	callDataZeroWirePacket = rawPacketMessage{0x12, 0x02, 0x10, 0x01}
+)
+
+// callDataMessage encodes Packet{CallData{Data: msg}} directly into a buffer
+// without allocating intermediate NestedMessage wrappers.
+type callDataMessage struct {
+	msg          SizedMessage
+	msgSize      int
+	callDataSize int
+	packetSize   int
 }
 
-// putPacketScratch clears all pointer-bearing fields and returns s to packetScratchPool.
-func putPacketScratch(s *packetScratch) {
-	s.callData.Reset()
-	s.callDataBody.CallData = nil
-	s.pkt.Reset()
-	packetScratchPool.Put(s)
+// newCallDataMessage builds a callDataMessage for a non-empty payload.
+func newCallDataMessage(msg SizedMessage, msgSize int) callDataMessage {
+	callDataSize := 1 + protobuf_go_lite.SizeOfVarint(uint64(msgSize)) + msgSize         //nolint:gosec
+	packetSize := 1 + protobuf_go_lite.SizeOfVarint(uint64(callDataSize)) + callDataSize //nolint:gosec
+	return callDataMessage{
+		msg:          msg,
+		msgSize:      msgSize,
+		callDataSize: callDataSize,
+		packetSize:   packetSize,
+	}
+}
+
+// SizeVT returns the encoded Packet size.
+func (m *callDataMessage) SizeVT() int {
+	return m.packetSize
+}
+
+// MarshalToSizedBufferVT encodes Packet{CallData{Data: msg}} to the end of dAtA.
+func (m *callDataMessage) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	// Verify destination capacity before marshaling backwards from the end.
+	i := len(dAtA)
+	if i < m.packetSize {
+		return 0, errNestedBufferSize
+	}
+
+	// Marshal the inner payload directly into the trailing slice.
+	written, err := m.msg.MarshalToSizedBufferVT(dAtA[i-m.msgSize : i])
+	if err != nil {
+		return 0, err
+	}
+	if written != m.msgSize {
+		return 0, errNestedBufferSize
+	}
+	i -= written
+
+	// Prefix CallData.data and Packet.call_data length-delimited headers.
+	i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.msgSize)) //nolint:gosec
+	i--
+	dAtA[i] = 0x0a
+	i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.callDataSize)) //nolint:gosec
+	i--
+	dAtA[i] = 0x12
+	return len(dAtA) - i, nil
+}
+
+// callStartMessage encodes Packet{CallStart{...}} directly into a buffer
+// without marshaling the optional first message into an intermediate slice.
+type callStartMessage struct {
+	service       string
+	method        string
+	firstMsg      SizedMessage
+	firstMsgSize  int
+	dataIsZero    bool
+	callStartSize int
+	packetSize    int
+}
+
+// newCallStartMessage builds a callStartMessage for a validated CallStart.
+func newCallStartMessage(
+	service, method string,
+	firstMsg SizedMessage,
+	firstMsgSize int,
+	dataIsZero bool,
+) callStartMessage {
+	// Sum the CallStart fields to match generated CallStart.SizeVT.
+	callStartSize := protobuf_go_lite.SizeStringNonEmpty(1, service) +
+		protobuf_go_lite.SizeStringNonEmpty(1, method)
+	if firstMsgSize > 0 {
+		callStartSize += 1 + protobuf_go_lite.SizeOfVarint(uint64(firstMsgSize)) + firstMsgSize //nolint:gosec
+	}
+	if dataIsZero {
+		callStartSize += 2
+	}
+	packetSize := 1 + protobuf_go_lite.SizeOfVarint(uint64(callStartSize)) + callStartSize //nolint:gosec
+	return callStartMessage{
+		service:       service,
+		method:        method,
+		firstMsg:      firstMsg,
+		firstMsgSize:  firstMsgSize,
+		dataIsZero:    dataIsZero,
+		callStartSize: callStartSize,
+		packetSize:    packetSize,
+	}
+}
+
+// SizeVT returns the encoded Packet size.
+func (m *callStartMessage) SizeVT() int {
+	return m.packetSize
+}
+
+// MarshalToSizedBufferVT encodes Packet{CallStart{...}} to the end of dAtA.
+func (m *callStartMessage) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	// Verify destination capacity before marshaling backwards from the end.
+	i := len(dAtA)
+	if i < m.packetSize {
+		return 0, errNestedBufferSize
+	}
+
+	// Encode optional zero-data flag and first message payload.
+	if m.dataIsZero {
+		i--
+		dAtA[i] = 1
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.firstMsgSize > 0 {
+		written, err := m.firstMsg.MarshalToSizedBufferVT(dAtA[i-m.firstMsgSize : i])
+		if err != nil {
+			return 0, err
+		}
+		if written != m.firstMsgSize {
+			return 0, errNestedBufferSize
+		}
+		i -= written
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.firstMsgSize)) //nolint:gosec
+		i--
+		dAtA[i] = 0x1a
+	}
+
+	// Encode method, service, and enclosing Packet.call_start header.
+	if len(m.method) > 0 {
+		i = protobuf_go_lite.EncodeString(dAtA, i, m.method)
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.service) > 0 {
+		i = protobuf_go_lite.EncodeString(dAtA, i, m.service)
+		i--
+		dAtA[i] = 0x0a
+	}
+	i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.callStartSize)) //nolint:gosec
+	i--
+	dAtA[i] = 0x0a
+	return len(dAtA) - i, nil
 }
 
 // CloseHandler handles the stream closing with an optional error.

@@ -3,8 +3,6 @@ package srpc
 import (
 	"context"
 	"io"
-
-	"github.com/aperturerobotics/starpc/internal/contextutil"
 )
 
 // Server handles incoming RPC streams with a mux.
@@ -28,10 +26,24 @@ func (s *Server) GetInvoker() Invoker {
 // HandleStream handles an incoming stream and runs the read loop.
 // Uses length-prefixed packets.
 func (s *Server) HandleStream(ctx context.Context, rwc io.ReadWriteCloser) {
-	subCtx, subCtxCancel := contextutil.WithCancel(ctx)
-	defer subCtxCancel()
+	// Close an already-canceled stream without spawning a read loop.
+	if ctx.Err() != nil {
+		_ = rwc.Close()
+		return
+	}
+
+	// Attach one ServerRPC and tear down the transport if ctx cancels while idle.
 	prw := NewPacketReadWriter(rwc)
-	serverRPC := NewServerRPC(subCtx, s.invoker, prw)
+	serverRPC := NewServerRPC(ctx, s.invoker, prw)
+	defer serverRPC.cancelContext()
+	if ctx.Done() != nil {
+		stop := context.AfterFunc(ctx, func() {
+			serverRPC.HandleStreamClose(ctx.Err())
+		})
+		defer stop()
+	}
+
+	// Pump incoming packets until EOF, protocol error, or cancellation.
 	prw.ReadPump(serverRPC.HandlePacketData, serverRPC.HandleStreamClose)
 }
 
