@@ -1,0 +1,216 @@
+/// The tcp program serves Echoer over loopback TCP or exercises a remote TCP Echoer server.
+namespace echo_tcp
+
+/// READ_BYTES is how many bytes one socket read appends at a time.
+priv const READ_BYTES: u64 = 16384
+
+/// DIAL_SECONDS bounds how long one TCP connect waits.
+priv const DIAL_SECONDS: i64 = 10
+
+/// SERVER_INTERVAL is the pause between streamed responses from the Blood server.
+priv const SERVER_INTERVAL: std.time.Duration = std.time.millis(10)
+
+/// main serves Echoer over TCP, or exercises a server when given client and host:port.
+/// It returns 1 when the server cannot bind or any client check fails.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, starpc.Mux.Empty, echo.EchoerMux, echo.EchoServer(SERVER_INTERVAL) } {
+        let args = std.os.args()
+        if args.len() == 2 && args[0] == "client" {
+            return if call_tcp(args[1]) { 0 } else { 1 }
+        }
+        if serve_tcp() { 0 } else { 1 }
+    }
+}
+
+/// say writes line followed by a newline to stdout.
+priv fn say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") ?? ()
+}
+
+/// serve_tcp binds an ephemeral loopback port, announces it, and serves calls until accept fails.
+priv fn serve_tcp() -> bool needs { std.sys.Net, std.sys.Stdio, std.tasks.Tasks, starpc.Mux } {
+    // Bind a loopback port, announce it, and serve accepted sockets until accept ends.
+    let .Ok(listener) = try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) else { return false }
+    defer std.sys.Net.close_quiet(move listener)
+    let .Ok(port) = try std.sys.Net.local_port(listener) else { return false }
+    say("LISTENING 127.0.0.1:${port}")
+    serve_listener(listener, .None)
+    true
+}
+
+/// serve_listener serves accepted TCP connections from listener until limit calls finish or accept fails.
+priv fn serve_listener(listener: std.os.Fd, limit: Option<u64>) needs { std.sys.Net, std.tasks.Tasks, starpc.Mux } {
+    // Queue accepted sockets for connection workers while starpc.serve runs RPC handlers.
+    let accept = std.sync.Channel.unbounded<starpc.Conduit>()
+    let conns = std.sync.Channel.unbounded<std.os.Fd>()
+    let idle = std.sync.Atomic.new(0u64)
+
+    // Accept connections and dispatch each to an idle worker or a new one.
+    scope {
+        let rpc_server = fork { starpc.serve(accept) }
+        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let accepted: u64 = 0
+        loop {
+            if limit is .Some(max) && accepted >= max { break }
+            let .Ok(fd) = try std.sys.Net.accept(listener) else { break }
+            accepted += 1
+            if idle.load(.Acquire) > 0 {
+                let _ = idle.fetch_sub(1, .AcqRel)
+            } else {
+                workers.push_linear(fork { run_connections(conns, accept, idle) })
+            }
+            enqueue_fd(conns, move fd)
+        }
+        std.sync.Channel.close(conns)
+        Vec.drain_with(move workers) { move worker => std.tasks.Task.join_ok(move worker) }
+        std.sync.Channel.close(accept)
+        std.tasks.Task.join_ok(move rpc_server)
+    }
+
+    // Release any channels and queued handles after all tasks have joined.
+    std.sync.Channel.close_drain(move conns) { move fd => std.sys.Net.close_quiet(move fd) }
+    release_conduits(move accept)
+}
+
+/// run_connections pumps queued TCP sockets into accept until conns closes.
+priv fn run_connections(
+    conns: std.sync.Channel<std.os.Fd>,
+    accept: std.sync.Channel<starpc.Conduit>,
+    idle: std.sync.Atomic<u64>,
+) needs { std.sys.Net, std.tasks.Tasks } {
+    while (try conns.recv()).ok() is .Some(fd) {
+        serve_connection(move fd, accept)
+        let _ = idle.fetch_add(1, .AcqRel)
+    }
+}
+
+/// serve_connection pairs one TCP socket with a server conduit and pumps frames until the call ends.
+priv fn serve_connection(move fd: std.os.Fd, accept: std.sync.Channel<starpc.Conduit>) needs { std.sys.Net, std.tasks.Tasks } {
+    defer std.sys.Net.close_quiet(move fd)
+    let (transport_end, server_end) = starpc.Conduit.pair(0)
+    offer(accept, move server_end)
+    carry_socket(fd, move transport_end)
+}
+
+/// call_tcp exercises every Echoer method against the TCP server at addr_text.
+priv fn call_tcp(addr_text: str) -> bool needs { std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+    // Parse the target address before starting the transport task.
+    let .Ok(addr) = try std.sys.SocketAddr.parse(addr_text) else {
+        say("invalid address: ${addr_text}")
+        return false
+    }
+
+    // Dial one TCP connection per RPC call while running each method check.
+    let dialed = std.sync.Channel.unbounded<starpc.Conduit>()
+    let client = starpc.Client.new(dialed.sink(), 0)
+    let passed = scope {
+        let transport = fork { dial_calls(dialed, addr) }
+        let ok = exercise_all(client)
+        std.sync.Channel.close(dialed)
+        std.tasks.Task.join_ok(move transport)
+        ok
+    }
+
+    // Release the client and any unaccepted conduits after the transport finishes.
+    starpc.Client.close(move client)
+    release_conduits(move dialed)
+    passed
+}
+
+/// exercise_all runs each method in echo.CLIENT_METHODS and reports the result.
+priv fn exercise_all(client: starpc.Client) -> bool needs { std.sys.Stdio } {
+    for method_id in echo.CLIENT_METHODS {
+        match try echo.exercise(client, method_id) {
+            .Ok(true) => say("  ${method_id}: PASSED"),
+            .Ok(false) => {
+                say("  ${method_id}: FAILED (unexpected response)")
+                return false
+            },
+            .Err(_) => {
+                say("  ${method_id}: FAILED (rpc error)")
+                return false
+            },
+        }
+    }
+    say("All tests passed.")
+    true
+}
+
+/// dial_calls opens one TCP socket to addr for each dialed conduit until dialed closes.
+priv fn dial_calls(dialed: std.sync.Channel<starpc.Conduit>, addr: std.sys.SocketAddr) needs { std.sys.Net, std.tasks.Tasks } {
+    while (try dialed.recv()).ok() is .Some(conduit) {
+        let timeout = std.os.Timespec { sec: DIAL_SECONDS, nsec: 0 }
+        match try std.sys.Net.connect(addr, .Some(timeout)) {
+            .Ok(fd) => {
+                carry_socket(fd, move conduit)
+                std.sys.Net.close_quiet(move fd)
+            },
+            .Err(_) => starpc.Conduit.close(move conduit),
+        }
+    }
+}
+
+/// carry_socket pumps framed packets between conduit and fd until both directions end.
+priv fn carry_socket(fd: std.os.Fd, move conduit: starpc.Conduit) needs { std.sys.Net, std.tasks.Tasks } {
+    // Give socket reads and writes their own tasks so neither direction stalls the other.
+    let chunks = std.sync.Channel.unbounded<Vec<u8>>()
+    let frames = std.sync.Channel.unbounded<Vec<u8>>()
+    let frame_sink = frames.sink()
+    scope {
+        let reader = fork { read_socket(fd, chunks) }
+        let writer = fork { write_socket(fd, frames) }
+        conduit.pump_frames(chunks, frame_sink)
+        std.tasks.Task.join_ok(move writer)
+        std.tasks.Task.join_ok(move reader)
+    }
+
+    // Release the conduit and byte channels once the reader and writer have exited.
+    starpc.Conduit.close(move conduit)
+    std.sync.Sink.release(move frame_sink)
+    std.sync.Channel.release(move frames)
+    std.sync.Channel.release(move chunks)
+}
+
+/// read_socket reads chunks from fd into chunks until EOF or error, then closes chunks.
+priv fn read_socket(fd: std.os.Fd, chunks: std.sync.Channel<Vec<u8>>) needs { std.sys.Net } {
+    let buffer = std.bytes.Bytes.new()
+    loop {
+        buffer.clear()
+        let read = try std.sys.Net.recv_upto(fd, mut buffer, READ_BYTES)
+        if read is .Err(_) | .Ok(0) { break }
+        if chunks.send(buffer.view_of().to_vec()) is .Err(_) { break }
+    }
+    std.sync.Channel.close(chunks)
+}
+
+/// write_socket writes each frame to fd, then half-closes the write side so the peer sees EOF.
+priv fn write_socket(fd: std.os.Fd, frames: std.sync.Channel<Vec<u8>>) needs { std.sys.Net } {
+    while (try frames.recv()).ok() is .Some(frame) {
+        if (try std.sys.Net.send(fd, frame)).is_err() { break }
+    }
+    std.sys.Net.shutdown_write(fd) ?? ()
+    std.sync.Channel.close(frames)
+}
+
+/// enqueue_fd sends fd to queue, or closes it when the queue has closed.
+priv fn enqueue_fd(queue: std.sync.Channel<std.os.Fd>, move fd: std.os.Fd) needs { std.sys.Net } {
+    match queue.send(move fd) {
+        .Ok(_) => (),
+        .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
+        .Err(.Closed { item }) => std.sys.Net.close_quiet(move item),
+    }
+}
+
+/// offer sends conduit to queue, or closes it when the queue has closed.
+priv fn offer(queue: std.sync.Channel<starpc.Conduit>, move conduit: starpc.Conduit) {
+    match queue.send(move conduit) {
+        .Ok(_) => (),
+        .Err(.Full { item }) => starpc.Conduit.close(move item),
+        .Err(.Closed { item }) => starpc.Conduit.close(move item),
+    }
+}
+
+/// release_conduits closes any conduit that no task took.
+priv fn release_conduits(move queue: std.sync.Channel<starpc.Conduit>) {
+    std.sync.Channel.close_drain(move queue) { move c => starpc.Conduit.close(move c) }
+}

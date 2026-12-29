@@ -1,10 +1,11 @@
 #!/bin/bash
 # Cross-language integration tests for starpc.
-# Runs all 21 server/client combinations across Go, TypeScript, Rust, C++, and Python.
+# Runs all 36 server/client combinations across Go, TypeScript, Rust, C++, Python, and Blood.
 #
 # Usage:
 #   ./run.bash                         # Run all pairs
 #   ./run.bash go:ts                   # Run go-server+ts-client and ts-server+go-client
+#   ./run.bash go:blood                # Run go-server+blood-client and blood-server+go-client
 #   ./run.bash python:go               # Run python-server+go-client and go-server+python-client
 #   ./run.bash --nested ts:python      # Run nested TypeScript/Python pairs
 #   ./run.bash --nested go:ts go:python ts:python # Run nested Go/TypeScript/Python pairs
@@ -137,6 +138,15 @@ if needs_language cpp; then
     popd > /dev/null
 fi
 
+BLOOD_BIN="${BLOOD_BIN:-blood}"
+if needs_language blood; then
+    echo "Building Blood server/client..."
+    pushd "$REPO_DIR/blood" > /dev/null
+    "$BLOOD_BIN" pkg fetch
+    "$BLOOD_BIN" build tcp -o "$SCRIPT_DIR/blood-tcp"
+    popd > /dev/null
+fi
+
 # Binary paths.
 GO_SERVER="$SCRIPT_DIR/go-server/go-server"
 GO_CLIENT="$SCRIPT_DIR/go-client/go-client"
@@ -146,6 +156,7 @@ RUST_SERVER="$REPO_DIR/target/release/integration-server"
 RUST_CLIENT="$REPO_DIR/target/release/integration-client"
 CPP_SERVER="$REPO_DIR/build/cpp-integration-server"
 CPP_CLIENT="$REPO_DIR/build/cpp-integration-client"
+BLOOD_TCP="$SCRIPT_DIR/blood-tcp"
 PYTHON=(uv run --project "$REPO_DIR" python)
 
 start_server() {
@@ -296,39 +307,60 @@ if $NESTED; then
     run_pair "python-server + ts-client" "${PYTHON[@]}" "$SCRIPT_DIR/python-server.py" -- node "$TS_CLIENT" --nested-release
 else
     # Go server combinations
-    run_pair "go-server + go-client"   "$GO_SERVER" -- "$GO_CLIENT"
-    run_pair "go-server + rust-client" "$GO_SERVER" -- "$RUST_CLIENT"
-    run_pair "go-server + ts-client"   "$GO_SERVER" -- node "$TS_CLIENT"
+    run_pair "go-server + go-client"     "$GO_SERVER" -- "$GO_CLIENT"
+    run_pair "go-server + rust-client"   "$GO_SERVER" -- "$RUST_CLIENT"
+    run_pair "go-server + ts-client"     "$GO_SERVER" -- node "$TS_CLIENT"
     run_pair "go-server + cpp-client"    "$GO_SERVER" -- "$CPP_CLIENT"
     run_pair "go-server + python-client" "$GO_SERVER" -- "${PYTHON[@]}" "$SCRIPT_DIR/python-client.py"
+    run_pair "go-server + blood-client"  "$GO_SERVER" -- "$BLOOD_TCP" client
 
     # Rust server combinations
-    run_pair "rust-server + go-client"   "$RUST_SERVER" -- "$GO_CLIENT"
-    run_pair "rust-server + rust-client" "$RUST_SERVER" -- "$RUST_CLIENT"
-    run_pair "rust-server + ts-client"   "$RUST_SERVER" -- node "$TS_CLIENT"
-    run_pair "rust-server + cpp-client"  "$RUST_SERVER" -- "$CPP_CLIENT"
+    run_pair "rust-server + go-client"     "$RUST_SERVER" -- "$GO_CLIENT"
+    run_pair "rust-server + rust-client"   "$RUST_SERVER" -- "$RUST_CLIENT"
+    run_pair "rust-server + ts-client"     "$RUST_SERVER" -- node "$TS_CLIENT"
+    run_pair "rust-server + cpp-client"    "$RUST_SERVER" -- "$CPP_CLIENT"
+    run_pair "rust-server + python-client" "$RUST_SERVER" -- "${PYTHON[@]}" "$SCRIPT_DIR/python-client.py"
+    run_pair "rust-server + blood-client"  "$RUST_SERVER" -- "$BLOOD_TCP" client
 
     # TypeScript server combinations
-    run_pair "ts-server + go-client"   node "$TS_SERVER" -- "$GO_CLIENT"
-    run_pair "ts-server + rust-client" node "$TS_SERVER" -- "$RUST_CLIENT"
-    run_pair "ts-server + ts-client"   node "$TS_SERVER" -- node "$TS_CLIENT"
+    run_pair "ts-server + go-client"     node "$TS_SERVER" -- "$GO_CLIENT"
+    run_pair "ts-server + rust-client"   node "$TS_SERVER" -- "$RUST_CLIENT"
+    run_pair "ts-server + ts-client"     node "$TS_SERVER" -- node "$TS_CLIENT"
     run_pair "ts-server + cpp-client"    node "$TS_SERVER" -- "$CPP_CLIENT"
     run_pair "ts-server + python-client" node "$TS_SERVER" -- "${PYTHON[@]}" "$SCRIPT_DIR/python-client.py"
+    run_pair "ts-server + blood-client"  node "$TS_SERVER" -- "$BLOOD_TCP" client
 
     # Python server combinations
     run_pair "python-server + go-client"     "${PYTHON[@]}" "$SCRIPT_DIR/python-server.py" -- "$GO_CLIENT"
+    run_pair "python-server + rust-client"   "${PYTHON[@]}" "$SCRIPT_DIR/python-server.py" -- "$RUST_CLIENT"
     run_pair "python-server + ts-client"     "${PYTHON[@]}" "$SCRIPT_DIR/python-server.py" -- node "$TS_CLIENT" lifecycle
+    run_pair "python-server + cpp-client"    "${PYTHON[@]}" "$SCRIPT_DIR/python-server.py" -- "$CPP_CLIENT"
     run_pair "python-server + python-client" "${PYTHON[@]}" "$SCRIPT_DIR/python-server.py" -- "${PYTHON[@]}" "$SCRIPT_DIR/python-client.py"
+    run_pair "python-server + blood-client"  "${PYTHON[@]}" "$SCRIPT_DIR/python-server.py" -- "$BLOOD_TCP" client
 
     # C++ server combinations
-    run_pair "cpp-server + go-client"   "$CPP_SERVER" -- "$GO_CLIENT"
-    run_pair "cpp-server + rust-client" "$CPP_SERVER" -- "$RUST_CLIENT"
-    run_pair "cpp-server + ts-client"   "$CPP_SERVER" -- node "$TS_CLIENT"
-    run_pair "cpp-server + cpp-client"  "$CPP_SERVER" -- "$CPP_CLIENT"
+    run_pair "cpp-server + go-client"     "$CPP_SERVER" -- "$GO_CLIENT"
+    run_pair "cpp-server + rust-client"   "$CPP_SERVER" -- "$RUST_CLIENT"
+    run_pair "cpp-server + ts-client"     "$CPP_SERVER" -- node "$TS_CLIENT"
+    run_pair "cpp-server + cpp-client"    "$CPP_SERVER" -- "$CPP_CLIENT"
+    run_pair "cpp-server + python-client" "$CPP_SERVER" -- "${PYTHON[@]}" "$SCRIPT_DIR/python-client.py"
+    run_pair "cpp-server + blood-client"  "$CPP_SERVER" -- "$BLOOD_TCP" client
+
+    # Blood server combinations
+    run_pair "blood-server + go-client"     "$BLOOD_TCP" -- "$GO_CLIENT"
+    run_pair "blood-server + rust-client"   "$BLOOD_TCP" -- "$RUST_CLIENT"
+    run_pair "blood-server + ts-client"     "$BLOOD_TCP" -- node "$TS_CLIENT"
+    run_pair "blood-server + cpp-client"    "$BLOOD_TCP" -- "$CPP_CLIENT"
+    run_pair "blood-server + python-client" "$BLOOD_TCP" -- "${PYTHON[@]}" "$SCRIPT_DIR/python-client.py"
+    run_pair "blood-server + blood-client"  "$BLOOD_TCP" -- "$BLOOD_TCP" client
 fi
 
 echo ""
 echo "=== Results: ${PASSED} passed, ${FAILED} failed ==="
+if [ $((PASSED + FAILED)) -eq 0 ]; then
+    echo "FAILED: no cross-language pairs matched filters"
+    exit 1
+fi
 if [ $FAILED -gt 0 ]; then
     echo -e "Failed tests:${ERRORS}"
     exit 1

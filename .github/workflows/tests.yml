@@ -14,6 +14,8 @@ env:
   CCACHE_MAXSIZE: 500M
   CCACHE_COMPILERCHECK: content
   CCACHE_BASEDIR: ${{ github.workspace }}
+  BLOOD_VERSION: '0.0.26'
+  BLOOD_SHA256_LINUX_X86_64: '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6'
 
 jobs:
   javascript:
@@ -107,6 +109,54 @@ jobs:
         if: always()
         run: ccache --show-stats || true
 
+  blood:
+    name: Blood
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        run: |
+          set -euo pipefail
+          archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          url="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${archive}"
+          install_dir="${RUNNER_TEMP}/blood-${BLOOD_VERSION}"
+          mkdir -p "${install_dir}"
+          curl -fsSL --retry 3 --retry-delay 2 "${url}" -o "${RUNNER_TEMP}/${archive}"
+          echo "${BLOOD_SHA256_LINUX_X86_64}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${install_dir}"
+          rm -f "${RUNNER_TEMP}/${archive}"
+          echo "${install_dir}" >> "$GITHUB_PATH"
+          "${install_dir}/blood" --version
+      - name: Fetch Blood dependencies
+        working-directory: blood
+        run: |
+          mkdir -p "$HOME/.cache/blood"
+          chmod 700 "$HOME/.cache/blood"
+          blood pkg fetch
+      - name: Typecheck
+        working-directory: blood
+        run: blood check
+      - name: Lint
+        working-directory: blood
+        run: blood lint
+      - name: Test
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          log="${RUNNER_TEMP}/blood-test.log"
+          blood test | tee "${log}"
+          grep -Eq 'skipped=0([^0-9]|$)' "${log}"
+      - name: Build executables
+        working-directory: blood
+        run: |
+          blood build hello -o "${RUNNER_TEMP}/echo-hello"
+          "${RUNNER_TEMP}/echo-hello"
+          blood build pipe -o "${RUNNER_TEMP}/echo-pipe"
+          blood build tcp -o "${RUNNER_TEMP}/echo-tcp"
+
   integration:
     name: Cross-language (${{ matrix.pair }})
     runs-on: ubuntu-latest
@@ -119,15 +169,23 @@ jobs:
           - 'go:ts'
           - 'go:rust'
           - 'go:cpp'
+          - 'go:python'
+          - 'go:blood'
           - 'ts:ts'
           - 'ts:rust'
           - 'ts:cpp'
+          - 'ts:python'
+          - 'ts:blood'
           - 'rust:rust'
           - 'rust:cpp'
+          - 'rust:python'
+          - 'rust:blood'
           - 'cpp:cpp'
-          - 'go:python'
-          - 'ts:python'
+          - 'cpp:python'
+          - 'cpp:blood'
           - 'python:python'
+          - 'python:blood'
+          - 'blood:blood'
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -145,6 +203,25 @@ jobs:
       - name: Install native build cache/tools
         if: contains(matrix.pair, 'cpp')
         run: sudo apt-get update && sudo apt-get install -y ccache ninja-build
+      - name: Install Blood build tools
+        if: contains(matrix.pair, 'blood')
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        if: contains(matrix.pair, 'blood')
+        run: |
+          set -euo pipefail
+          archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          url="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${archive}"
+          install_dir="${RUNNER_TEMP}/blood-${BLOOD_VERSION}"
+          mkdir -p "${install_dir}"
+          curl -fsSL --retry 3 --retry-delay 2 "${url}" -o "${RUNNER_TEMP}/${archive}"
+          echo "${BLOOD_SHA256_LINUX_X86_64}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${install_dir}"
+          rm -f "${RUNNER_TEMP}/${archive}"
+          echo "${install_dir}" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.cache/blood"
+          chmod 700 "$HOME/.cache/blood"
+          "${install_dir}/blood" --version
       - run: bun install --ignore-scripts
         if: contains(matrix.pair, 'ts')
       - name: Cache C++ compiler outputs
@@ -159,6 +236,12 @@ jobs:
         if: contains(matrix.pair, 'cpp')
         run: ccache --zero-stats || true
       - run: ./integration/cross-language/run.bash "${{ matrix.pair }}"
+      - name: Run Blood<->Go stdio pipe tests
+        if: matrix.pair == 'go:blood'
+        run: |
+          set -euo pipefail
+          (cd blood && blood build pipe -o "${RUNNER_TEMP}/echo-pipe")
+          STARPC_BLOOD_PIPE="${RUNNER_TEMP}/echo-pipe" go test -v -timeout=60s ./integration/cross-language -run 'TestGoClientBloodServer|TestBloodClientGoServer'
       - name: Show ccache stats
         if: ${{ always() && contains(matrix.pair, 'cpp') }}
         run: ccache --show-stats || true

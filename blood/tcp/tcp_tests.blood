@@ -1,0 +1,17 @@
+namespace echo_tcp
+
+test "every shape of call works over loopback TCP" {
+    provide { std.sys.Host, std.tasks.PoolTasks, starpc.Mux.Empty, echo.EchoerMux, echo.EchoServer(SERVER_INTERVAL) } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let addr = "127.0.0.1:${port}"
+        let passed = scope {
+            let server = fork { serve_listener(listener, .Some(echo.CLIENT_METHODS.len())) }
+            let ok = call_tcp(addr)
+            std.tasks.Task.join_ok(move server)
+            ok
+        }
+        assert passed
+    }
+}
