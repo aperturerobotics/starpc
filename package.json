@@ -71,7 +71,7 @@
     "format": "bun run format:js && bun run format:go && bun run format:python && bun run format:config",
     "format:config": "oxfmt '*.json' '.github/**/*.json' '.github/**/*.yml' '.oxfmtrc.json' 'tsconfig.json'",
     "format:go": "bun run go:aptre -- format",
-    "format:js": "oxfmt './{srpc,echo,e2e,integration,rpcstream,cmd,mock,scripts}/**/*.{ts,tsx,js,mjs,html,css,scss}' '*.{ts,tsx,js,mjs}'",
+    "format:js": "oxfmt './{srpc,echo,e2e,examples,integration,rpcstream,cmd,mock,scripts}/**/*.{ts,tsx,js,mjs,html,css,scss}' '*.{ts,tsx,js,mjs}'",
     "gen": "bun run build && bun run go:aptre -- generate && bun run format",
     "gen:force": "bun run build && bun run go:aptre -- generate --force && bun run format",
     "test": "bun run test:js && bun run test:go",
@@ -106,7 +106,7 @@
   "preferUnplugged": true,
   "lint-staged": {
     "*.{json,ts,tsx,js,mjs}": "oxfmt",
-    "./{srpc,echo,e2e,integration,rpcstream,cmd,mock,scripts}/**/*.{ts,tsx,js,mjs,html,css,scss}": "oxfmt"
+    "./{srpc,echo,e2e,examples,integration,rpcstream,cmd,mock,scripts}/**/*.{ts,tsx,js,mjs,html,css,scss}": "oxfmt"
   },
   "devDependencies": {
     "tsrs": "0.18.0-ts7.1.0-dev.20260929",
