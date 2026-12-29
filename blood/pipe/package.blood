@@ -1,0 +1,9 @@
+/// echo_pipe runs the Echoer service or client over framed packets on stdin and stdout.
+Package {
+    name: "echo_pipe"
+    entry: "echo_pipe.main"
+    deps: [
+        Dep { name: "echo", source: .Path { path: "../echo" }, caps: [.Scheduler] }
+        Dep { name: "starpc", source: .Path { path: ".." }, caps: [.Scheduler] }
+    ]
+}

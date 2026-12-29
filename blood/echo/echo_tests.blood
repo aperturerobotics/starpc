@@ -133,3 +133,33 @@ test "closing a call early stops the server stream" {
         release_conduits(move accept)
     }
 }
+
+/// pump_one pumps the next conduit from conduits, and closes frames when there is none.
+priv fn pump_one(
+    conduits: std.sync.Channel<starpc.Conduit>,
+    chunks: std.sync.Channel<Vec<u8>>,
+    frames: std.sync.Sink<Vec<u8>>,
+) needs { std.tasks.Tasks } {
+    let received = try conduits.recv()
+    match move received {
+        .Ok(conduit) => {
+            conduit.pump_frames(chunks, frames)
+            starpc.Conduit.close(move conduit)
+        },
+        .Err(_) => std.sync.Sink.close(frames),
+    }
+}
+
+/// offer sends conduit to queue, or closes it when the queue has closed.
+priv fn offer(queue: std.sync.Channel<starpc.Conduit>, move conduit: starpc.Conduit) {
+    match queue.send(move conduit) {
+        .Ok(_) => (),
+        .Err(.Full { item }) => starpc.Conduit.close(move item),
+        .Err(.Closed { item }) => starpc.Conduit.close(move item),
+    }
+}
+
+/// release_conduits closes any conduit that no task took.
+priv fn release_conduits(move queue: std.sync.Channel<starpc.Conduit>) {
+    std.sync.Channel.close_drain(move queue) { move c => starpc.Conduit.close(move c) }
+}

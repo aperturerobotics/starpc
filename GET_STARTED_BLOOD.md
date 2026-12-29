@@ -133,6 +133,6 @@ Each call needs its own bidirectional byte stream, such as a Yamux stream:
 - **On the client:** receive a `Conduit` from the channel that the client dials, open a byte stream, and run `pump_frames`.
 - **On the server:** make a pair with `Conduit.pair` for each byte stream, send one end to the accept channel, and run `pump_frames` on the other.
 
-`pump_frames` reads chunks of bytes from one channel and writes frames to another, in the format that every starpc implementation uses. [`blood/echo/pipe.blood`](./blood/echo/pipe.blood) does both over stdin and stdout.
+`pump_frames` reads chunks of bytes from one channel and writes frames to another, in the format that every starpc implementation uses. [`blood/pipe/pipe.blood`](./blood/pipe/pipe.blood) does both over stdin and stdout.
 
 A forked task can capture a `Channel` or a `Sink`, but not a `Conduit`, `Client` or `Canceler`. Send those through a channel instead.
