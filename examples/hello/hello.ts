@@ -71,17 +71,16 @@ async function startEchoServer(): Promise<{
 
 /** runDemo calls Echo and EchoBidiStream over one WebSocket connection. */
 async function runDemo(url: string): Promise<void> {
-  // card:start
   // Multiplex Protobuf RPCs over one WebSocket.
-  const ws = new WebSocket(url)
-  const conn = new WebSocketConn(ws, 'outbound')
+  // card:start
+  const conn = new WebSocketConn(new WebSocket(url), 'outbound')
   const rpc = new EchoerClient(conn.buildClient())
 
   // One request, one reply.
   const reply = await rpc.Echo({ body: 'hi Ada' })
   console.log('reply:', reply.body)
 
-  // Or stream both ways over the same socket.
+  // Stream both ways over the same WebSocket.
   const out = messagePushable<EchoMsg>()
   out.push({ body: 'hi Bo' })
   out.end()
