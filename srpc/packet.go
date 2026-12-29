@@ -26,6 +26,45 @@
 // across them.
 package srpc
 
+import "sync"
+
+// callDataWireTag is the protobuf field-2, length-delimited tag byte for Packet.call_data.
+const callDataWireTag = (2 << 3) | 2
+
+// packetScratch holds reusable Packet, CallData, and oneof wrapper values for
+// synchronous HandlePacketData paths that do not retain the decoded Packet.
+type packetScratch struct {
+	// pkt is the outer Packet passed to UnmarshalVT and HandlePacket.
+	pkt Packet
+	// callData receives decoded CallData fields without heap allocation.
+	callData CallData
+	// callDataBody wraps callData for Packet.Body without boxing a new oneof wrapper.
+	callDataBody Packet_CallData
+}
+
+// packetScratchPool reuses packetScratch values across incoming CallData packets.
+var packetScratchPool = sync.Pool{
+	New: func() any {
+		return &packetScratch{}
+	},
+}
+
+// getCallDataPacketScratch borrows a scratch Packet wired to accept CallData.
+func getCallDataPacketScratch() *packetScratch {
+	s := packetScratchPool.Get().(*packetScratch)
+	s.callDataBody.CallData = &s.callData
+	s.pkt.Body = &s.callDataBody
+	return s
+}
+
+// putPacketScratch clears all pointer-bearing fields and returns s to packetScratchPool.
+func putPacketScratch(s *packetScratch) {
+	s.callData.Reset()
+	s.callDataBody.CallData = nil
+	s.pkt.Reset()
+	packetScratchPool.Put(s)
+}
+
 // CloseHandler handles the stream closing with an optional error.
 type CloseHandler = func(closeErr error)
 

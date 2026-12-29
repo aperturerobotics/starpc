@@ -24,11 +24,22 @@ func NewServerRPC(ctx context.Context, invoker Invoker, writer PacketWriter) *Se
 
 // HandlePacketData handles an incoming unparsed message packet.
 func (r *ServerRPC) HandlePacketData(data []byte) error {
-	msg := &Packet{}
-	if err := msg.UnmarshalVT(data); err != nil {
+	// Reuse a pooled CallData wrapper when HandlePacket will not retain it.
+	if len(data) > 0 && data[0] == callDataWireTag {
+		s := getCallDataPacketScratch()
+		defer putPacketScratch(s)
+		if err := s.pkt.UnmarshalVT(data); err != nil {
+			return err
+		}
+		return r.HandlePacket(&s.pkt)
+	}
+
+	// Decode other packet kinds into a stack-local Packet.
+	var pkt Packet
+	if err := pkt.UnmarshalVT(data); err != nil {
 		return err
 	}
-	return r.HandlePacket(msg)
+	return r.HandlePacket(&pkt)
 }
 
 // HandlePacket handles an incoming parsed message packet.

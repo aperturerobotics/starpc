@@ -46,8 +46,10 @@ func (r *ClientRPC) Start(writer PacketWriter, writeFirstMsg bool, firstMsg []by
 	locked.Unlock()
 
 	// Cancellation closes the transport even when its first write is blocked.
-	stop := context.AfterFunc(r.ctx, r.Close)
-	defer stop()
+	if r.ctx.Done() != nil {
+		stop := context.AfterFunc(r.ctx, r.Close)
+		defer stop()
+	}
 	if err := r.ctx.Err(); err != nil {
 		r.Close()
 		return err
@@ -61,11 +63,22 @@ func (r *ClientRPC) Start(writer PacketWriter, writeFirstMsg bool, firstMsg []by
 
 // HandlePacketData handles an incoming unparsed message packet.
 func (r *ClientRPC) HandlePacketData(data []byte) error {
-	pkt := &Packet{}
+	// Reuse a pooled CallData wrapper when HandlePacket will not retain it.
+	if len(data) > 0 && data[0] == callDataWireTag {
+		s := getCallDataPacketScratch()
+		defer putPacketScratch(s)
+		if err := s.pkt.UnmarshalVT(data); err != nil {
+			return err
+		}
+		return r.HandlePacket(&s.pkt)
+	}
+
+	// Decode other packet kinds into a stack-local Packet.
+	var pkt Packet
 	if err := pkt.UnmarshalVT(data); err != nil {
 		return err
 	}
-	return r.HandlePacket(pkt)
+	return r.HandlePacket(&pkt)
 }
 
 // HandleStreamClose handles the stream closing optionally w/ an error.

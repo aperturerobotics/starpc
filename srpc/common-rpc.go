@@ -140,6 +140,9 @@ func (c *commonRPC) ReadOne() ([]byte, error) {
 			msg := c.dataQueue[0]
 			c.dataQueue[0] = nil
 			c.dataQueue = c.dataQueue[1:]
+			if len(c.dataQueue) == 0 {
+				c.dataQueue = nil
+			}
 			locked.Unlock()
 			return msg, nil
 		}

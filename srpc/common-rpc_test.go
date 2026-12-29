@@ -425,6 +425,78 @@ func TestCommonRPCReadOneQueuedDoesNotAllocate(t *testing.T) {
 	}
 }
 
+func TestCommonRPCReadOneResetsEmptyQueueCap(t *testing.T) {
+	rpc := NewClientRPC(t.Context(), "service", "method")
+	for i := range 16 {
+		if err := rpc.HandleCallData(&CallData{Data: []byte{byte(i)}}); err != nil {
+			t.Fatalf("handle call data %d: %v", i, err)
+		}
+	}
+	if cap(rpc.dataQueue) < 16 {
+		t.Fatalf("expected grown dataQueue cap >= 16, got %d", cap(rpc.dataQueue))
+	}
+
+	for i := range 16 {
+		got, err := rpc.ReadOne()
+		if err != nil {
+			t.Fatalf("read one %d: %v", i, err)
+		}
+		if len(got) != 1 || got[0] != byte(i) {
+			t.Fatalf("read one %d: got %v, want [%d]", i, got, i)
+		}
+	}
+	if len(rpc.dataQueue) != 0 || cap(rpc.dataQueue) != 0 {
+		t.Fatalf("expected drained dataQueue to be reset to nil, got len=%d cap=%d", len(rpc.dataQueue), cap(rpc.dataQueue))
+	}
+}
+
+func TestHandlePacketDataPooledScratchEdgeCases(t *testing.T) {
+	rpc := NewClientRPC(t.Context(), "service", "method")
+
+	// Empty packet bytes must report ErrUnrecognizedPacket.
+	if err := rpc.HandlePacketData(nil); !errors.Is(err, ErrUnrecognizedPacket) {
+		t.Fatalf("empty packet error = %v, want ErrUnrecognizedPacket", err)
+	}
+
+	// Field 2 with an empty CallData body must report ErrEmptyPacket.
+	if err := rpc.HandlePacketData([]byte{callDataWireTag, 0x00}); !errors.Is(err, ErrEmptyPacket) {
+		t.Fatalf("empty call data error = %v, want ErrEmptyPacket", err)
+	}
+
+	// Valid CallData followed by malformed CallData must not leak prior state.
+	validData, err := NewCallDataPacket([]byte("hello"), false, false, nil).MarshalVT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rpc.HandlePacketData(validData); err != nil {
+		t.Fatalf("valid call data: %v", err)
+	}
+	got, err := rpc.ReadOne()
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("read one = %q, %v", got, err)
+	}
+	if err := rpc.HandlePacketData([]byte{callDataWireTag, 0x05, 0xff}); err == nil {
+		t.Fatal("expected error for truncated call data")
+	}
+
+	// Subsequent empty CallData must still report ErrEmptyPacket after scratch reset.
+	if err := rpc.HandlePacketData([]byte{callDataWireTag, 0x00}); !errors.Is(err, ErrEmptyPacket) {
+		t.Fatalf("empty call data after error = %v, want ErrEmptyPacket", err)
+	}
+
+	// CallCancel decoded via the non-CallData path must cancel the RPC.
+	cancelData, err := NewCallCancelPacket().MarshalVT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rpc.HandlePacketData(cancelData); err != nil {
+		t.Fatalf("call cancel: %v", err)
+	}
+	if _, err := rpc.ReadOne(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("read after cancel = %v, want context.Canceled", err)
+	}
+}
+
 func TestRemoteCloseWithoutCompletionNamesTheMissingCompletion(t *testing.T) {
 	writer := &closeCountingPacketWriter{}
 	rpc := NewClientRPC(context.Background(), "service", "method")
@@ -526,4 +598,52 @@ func TestClientRPCCloseAfterRemoteCompletionKeepsTheResult(t *testing.T) {
 	if _, err := rpc.ReadOne(); !errors.Is(err, io.EOF) {
 		t.Fatalf("read after the response reported %v, want the end of the stream", err)
 	}
+}
+
+func BenchmarkHandlePacketData(b *testing.B) {
+	payload := bytes.Repeat([]byte("a"), 64)
+	dataPkt, err := NewCallDataPacket(payload, false, false, nil).MarshalVT()
+	if err != nil {
+		b.Fatal(err)
+	}
+	completePkt, err := NewCallDataPacket(nil, false, true, nil).MarshalVT()
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	b.Run("ClientCallData", func(b *testing.B) {
+		rpc := NewClientRPC(b.Context(), "service", "method")
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := rpc.HandlePacketData(dataPkt); err != nil {
+				b.Fatal(err)
+			}
+			if _, err := rpc.ReadOne(); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("ServerCallData", func(b *testing.B) {
+		rpc := NewServerRPC(b.Context(), InvokerFunc(nil), &closeCountingPacketWriter{})
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := rpc.HandlePacketData(dataPkt); err != nil {
+				b.Fatal(err)
+			}
+			if _, err := rpc.ReadOne(); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("ClientCallDataComplete", func(b *testing.B) {
+		rpc := NewClientRPC(b.Context(), "service", "method")
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := rpc.HandlePacketData(completePkt); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
