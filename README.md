@@ -27,7 +27,7 @@
 
 ## Features
 
-- Full [Proto3 services] support for TypeScript, Go, Rust, and Blood
+- Full [Proto3 services] support for Go, TypeScript, Rust, C++, Python, and Blood
 - Bidirectional streaming in browsers via WebSocket or WebRTC
 - Built on libp2p streams with [@chainsafe/libp2p-yamux]
 - Efficient multiplexing of RPCs over single connections
@@ -49,32 +49,48 @@
 - [Getting Started with TypeScript](./GET_STARTED_TYPESCRIPT.md)
 - [Getting Started with Go](./GET_STARTED_GO.md)
 - [Getting Started with Rust](./GET_STARTED_RUST.md)
+- [Getting Started with C++](./GET_STARTED_CPP.md)
+- [Getting Started with Python](./python/README.md)
 - [Getting Started with Blood](./GET_STARTED_BLOOD.md)
 
 ## Installation
 
+Add `starpc` to an existing project:
+
 ```bash
-# Clone the template project
-git clone -b starpc https://github.com/aperturerobotics/protobuf-project
+# TypeScript / JavaScript
+bun add starpc @aptre/protobuf-es-lite
+# or: npm install starpc @aptre/protobuf-es-lite
+
+# Go
+go get github.com/aperturerobotics/starpc
+```
+
+Or clone the template project (its default branch uses `starpc`):
+
+```bash
+git clone https://github.com/aperturerobotics/protobuf-project
 cd protobuf-project
-
-# Install dependencies (any of these work)
 bun install
-npm install
-pnpm install
+```
 
-# Generate TypeScript and Go code
-bun run gen
+To run the WebSocket echo example in this repository:
+
+```bash
+git clone https://github.com/aperturerobotics/starpc
+cd starpc
+bun install --ignore-scripts
+bun run examples/hello/hello.ts
 ```
 
 ## Quick Start
 
-1. Start with the [protobuf-project] template repository (starpc branch)
-2. Add your .proto files to the project
-3. Run `bun run gen` to generate TypeScript and Go code
+1. Add `starpc` to your project or start from the [protobuf-project] template repository
+2. Add your `.proto` files to the project
+3. Generate service code for your target languages
 4. Implement your services using the examples below
 
-[protobuf-project]: https://github.com/aperturerobotics/protobuf-project/tree/starpc
+[protobuf-project]: https://github.com/aperturerobotics/protobuf-project
 
 ### Protobuf
 

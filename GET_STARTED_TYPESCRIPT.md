@@ -16,7 +16,7 @@ The easiest way to get started is with the template project:
 
 ```bash
 # Clone the template project
-git clone -b starpc https://github.com/aperturerobotics/protobuf-project
+git clone https://github.com/aperturerobotics/protobuf-project
 cd protobuf-project
 
 # Install dependencies (pick one)
