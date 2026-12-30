@@ -287,7 +287,8 @@ func TestCommonRPCRingBufferAndWireEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withUnknownField := append(append([]byte(nil), baseData...), (7<<3)|0, 0x01)
+	// Field 7, wire type 0 (varint), value 1.
+	withUnknownField := append(append([]byte(nil), baseData...), 7<<3, 0x01)
 	if err := rpc.HandlePacketData(withUnknownField); err != nil {
 		t.Fatalf("CallData with trailing unknown field: %v", err)
 	}
