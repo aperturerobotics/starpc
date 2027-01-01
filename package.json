@@ -109,7 +109,7 @@
     "./{srpc,echo,e2e,examples,integration,rpcstream,cmd,mock,scripts}/**/*.{ts,tsx,js,mjs,html,css,scss}": "oxfmt"
   },
   "devDependencies": {
-    "tsrs": "7.1.0",
+    "tsrs": "7.1.2",
     "depcheck": "^1.4.6",
     "esbuild": "^0.28.0",
     "happy-dom": "^21.0.0",
